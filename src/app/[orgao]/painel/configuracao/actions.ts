@@ -10,11 +10,14 @@ type TipoCampo = "texto" | "opcional" | "numero" | "booleano";
 
 // Tabelas de configuração editáveis pelo administrador e os campos aceitos de cada uma.
 const TABELAS: Record<string, Record<string, TipoCampo>> = {
-  setores: { nome: "texto", sigla: "texto", ativo: "booleano" },
+  setores: {
+    nome: "texto", sigla: "texto", ativo: "booleano", pai_id: "opcional", responsavel_id: "opcional", ramal: "opcional", email: "opcional",
+  },
   fluxos: { nome: "texto", descricao: "opcional" },
   etapas: { fluxo_id: "texto", nome: "texto", ordem: "numero", natureza: "texto", setor_id: "opcional" },
   tipos_documento: {
     nome: "texto", sigla: "texto", categoria: "texto", fluxo_id: "texto", publico: "booleano", ativo: "booleano",
+    destinos_multiplos: "booleano", destinatario_externo: "booleano",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
 };
@@ -78,4 +81,15 @@ export async function carregarModeloPadrao(_: EstadoFormulario, dados: FormData)
 
   revalidatePath(`/${slug}/painel`, "layout");
   return { ok: "Modelo carregado. Ajuste setores, fluxos e tipos como quiser." };
+}
+
+export async function ativarComunicacao(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = String(dados.get("orgao") ?? "");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("configurar_comunicacao", { p_orgao: orgao.id });
+  if (error) return { erro: mensagemErro(error) };
+
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Comunicação institucional pronta: memorando, ofício, circular, despacho e parecer, com modelos de texto." };
 }
