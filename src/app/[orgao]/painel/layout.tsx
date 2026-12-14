@@ -15,10 +15,15 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
   const grupos: GrupoMenu[] = [
     {
       itens: [
+        { href: `${base}/caixa`, rotulo: "Caixa de entrada", icone: "protocolo" },
         { href: base, rotulo: "Resumo", icone: "inicio" },
         { href: `${base}/documentos`, rotulo: "Documentos", icone: "documento" },
         { href: `${base}/documentos/quadro`, rotulo: "Quadro de tramitação", icone: "quadro" },
         ...(camara ? [{ href: `${base}/sessoes`, rotulo: "Sessões", icone: "sessao" } as const] : []),
+        { href: `${base}/organograma`, rotulo: "Organograma e ramais", icone: "usuarios" },
+        ...(podeAdministrar(papel) || papel === "gestor"
+          ? [{ href: `${base}/modelos`, rotulo: "Modelos de documento", icone: "documento" } as const]
+          : []),
       ],
     },
     {
