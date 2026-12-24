@@ -80,6 +80,9 @@ export default async function EditarServico({ params, searchParams }: PageProps<
             <CampoSelecao id="situacao" rotulo="Situação do serviço" defaultValue={s?.situacao ?? "ativo"}
               opcoes={[{ valor: "ativo", rotulo: "Ativo" }, { valor: "suspenso", rotulo: "Suspenso (aparece com aviso, sem solicitação)" }, { valor: "inativo", rotulo: "Inativo (some da Carta)" }]} />
             <Campo id="motivo_suspensao" rotulo="Motivo da suspensão" defaultValue={s?.motivo_suspensao ?? ""} ajuda="Obrigatório quando suspenso." />
+            <CampoSelecao id="publico_alvo" rotulo="Quem pode solicitar" defaultValue={s?.publico_alvo ?? "todos"}
+              opcoes={[{ valor: "todos", rotulo: "Qualquer pessoa (aparece na Carta)" }, { valor: "servidores", rotulo: "Só servidores do órgão (requerimento pessoal)" }]}
+              ajuda="Requerimento pessoal fica fora da Carta pública, com conteúdo restrito ao setor responsável." />
           </div>
         </fieldset>
       </Formulario>

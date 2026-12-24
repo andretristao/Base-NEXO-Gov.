@@ -26,6 +26,7 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
           : []),
         ...(camara ? [{ href: `${base}/sessoes`, rotulo: "Sessões", icone: "sessao" } as const] : []),
         { href: `${base}/organograma`, rotulo: "Organograma e ramais", icone: "usuarios" },
+        { href: `${base}/requerimentos`, rotulo: "Meus requerimentos", icone: "protocolo" },
         ...(podeAdministrar(papel) || papel === "gestor"
           ? [
               { href: `${base}/modelos`, rotulo: "Modelos de documento", icone: "documento" } as const,

@@ -54,7 +54,7 @@ export function servicosDoOrgao(orgao: Pick<Orgao, "tipo">): Servico[] {
     },
     {
       caminho: "e-sic", titulo: "e-SIC", texto: "Pedidos de acesso à informação (Lei 12.527/2011).",
-      icone: "informacao", disponivel: false, termos: "lai acesso à informação pedido",
+      icone: "informacao", disponivel: true, termos: "lai acesso à informação pedido transparência estatísticas",
     },
   ];
 }

@@ -40,6 +40,8 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
   const { data } = await supabase.rpc("central_protocolo", { p_documento: id });
   const p = data as ProtocoloCentral | null;
   if (!p) notFound();
+  const { data: recebimentos } = await supabase.from("recebimentos_fisicos")
+    .select("id, numero, descricao, quantidade, recebido_em, setor_nome").eq("documento_id", id).order("numero");
 
   return (
     <>
@@ -179,6 +181,17 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
               <CampoTexto id="comentario" rotulo="Comentário (opcional)" maxLength={2000} rows={3} />
             </Formulario>
           )}
+        </section>
+      )}
+
+      {(recebimentos ?? []).length > 0 && (
+        <section aria-labelledby="t-recebidos" className="mt-8">
+          <h2 id="t-recebidos" className="text-lg font-semibold">Documentos e itens entregues no atendimento</h2>
+          <ul className="mt-2 list-disc pl-6">
+            {(recebimentos ?? []).map((r) => (
+              <li key={r.id}>Nº {r.numero}: {r.quantidade} × {r.descricao} · recebido em {formatarDataHora(r.recebido_em)}{r.setor_nome ? ` por ${r.setor_nome}` : ""}</li>
+            ))}
+          </ul>
         </section>
       )}
 

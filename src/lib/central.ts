@@ -28,6 +28,7 @@ export type ServicoCarta = {
   ordem: number;
   situacao: SituacaoServico;
   motivo_suspensao: string | null;
+  publico_alvo: "todos" | "servidores";
 };
 
 export type PerfilExterno = {

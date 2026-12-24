@@ -18,6 +18,7 @@ import {
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
 import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
+import { RecebimentosLai, type Prorrogacao, type Recebimento } from "./RecebimentosLai";
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
 import type { FormaAbertura, PerfilExterno } from "@/lib/central";
 
@@ -54,7 +55,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ]);
   if (!doc) notFound();
   const externo = !!doc.perfil_externo_id;
-  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }] = await Promise.all([
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }, { data: recebimentos }, { data: prorrogacao }] = await Promise.all([
     supabase.rpc("setores_envolvidos", { p_documento: id }),
     supabase.rpc("meus_setores", { p_orgao: orgao.id }),
     supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
@@ -73,6 +74,11 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         .select("id, papel, documento_id, poderes, origem, comprovante, valido_ate, revogado_em, motivo_revogacao, criado_em, representante:perfis_externos!representacoes_representante_id_fkey(nome, documento)")
         .eq("representado_id", doc.perfil_externo_id).or(`documento_id.is.null,documento_id.eq.${id}`).order("criado_em")
       : Promise.resolve({ data: [] }),
+    supabase.from("recebimentos_fisicos")
+      .select("id, numero, descricao, quantidade, entregue_por, recebido_por_nome, setor_nome, recebido_em, observacao").eq("documento_id", id).order("numero"),
+    doc.tipo_id === orgao.tipo_esic_id
+      ? supabase.from("esic_prorrogacoes").select("dias, justificativa, vencimento_anterior, novo_vencimento, criado_em").eq("documento_id", id).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
@@ -417,6 +423,10 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
           anexos={(anexos ?? []).filter((a) => a.interacao_id)} avaliacao={avaliacao}
           podeResponder={podeEditar && !doc.arquivado_em} verCompleto={completo} />
       )}
+
+      <RecebimentosLai slug={slug} documentoId={doc.id} esic={!!orgao.tipo_esic_id && doc.tipo_id === orgao.tipo_esic_id}
+        prorrogacao={prorrogacao as Prorrogacao | null} recebimentos={(recebimentos ?? []) as Recebimento[]}
+        podeEditar={podeEditar && !doc.arquivado_em} aberto={!doc.publicado_em && !doc.arquivado_em && !doc.encerrado_em} />
 
       <SetoresEnvolvidos slug={slug} documentoId={doc.id} envolvidos={(envolvidos ?? []) as Envolvido[]}
         meusSetores={permissoes.acessoTotal ? config.setores.map((x) => x.id) : ((meusSetores ?? []) as string[])}

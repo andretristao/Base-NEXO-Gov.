@@ -7,7 +7,7 @@ import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores } from "@/lib/protocolo";
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import { excluirConfiguracao, salvarConfiguracao } from "../actions";
-import { carregarCartaPadrao, salvarCentral } from "./actions";
+import { carregarCartaPadrao, configurarEsic, salvarCentral } from "./actions";
 
 export const metadata: Metadata = { title: "Carta de Serviços e Central" };
 
@@ -45,6 +45,16 @@ export default async function ConfigCarta({ params }: PageProps<"/[orgao]/painel
         </Formulario>
       </section>
 
+      {!carta.servicos.some((s) => s.tipo_id && s.tipo_id === orgao.tipo_esic_id) && (
+        <section aria-labelledby="t-esic" className="mt-6 rounded border border-borda p-4">
+          <h2 id="t-esic" className="text-lg font-semibold">e-SIC (Lei de Acesso à Informação)</h2>
+          <p className="mt-1 text-sm text-texto-suave">Cria o serviço de pedido de acesso à informação, o fluxo da LAI e o prazo de 20 dias corridos, prorrogáveis por mais 10.</p>
+          <Formulario acao={configurarEsic} botao="Configurar e-SIC" classeBotao="botao-primario" className="mt-3">
+            <input type="hidden" name="orgao" value={slug} />
+          </Formulario>
+        </section>
+      )}
+
       <section aria-labelledby="t-servicos" className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="t-servicos" className="text-xl font-semibold">Serviços ({carta.servicos.length})</h2>
@@ -66,7 +76,7 @@ export default async function ConfigCarta({ params }: PageProps<"/[orgao]/painel
             <tbody>
               {carta.servicos.map((s) => (
                 <tr key={s.id} className="border-b border-borda">
-                  <td className="py-2 pr-3"><Link href={`${base}/${s.id}`}>{s.nome}</Link></td>
+                  <td className="py-2 pr-3"><Link href={`${base}/${s.id}`}>{s.nome}</Link>{s.publico_alvo === "servidores" && <span className="block text-xs text-texto-suave">Só servidores</span>}</td>
                   <td className="pr-3">{(s.categoria_id && nomeCategoria.get(s.categoria_id)) || "—"}</td>
                   <td className="pr-3">{ROTULO_FORMA[s.forma]}</td>
                   <td className="pr-3">{(s.setor_id && nomeSetor.get(s.setor_id)) || "—"}</td>
