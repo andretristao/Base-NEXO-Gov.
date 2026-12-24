@@ -12,7 +12,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/anexos/[
 
   const { data: anexo } = await supabase
     .from("anexos")
-    .select("caminho, nome_arquivo")
+    .select("caminho, nome_arquivo, documento_id")
     .eq("id", id)
     .eq("orgao_id", orgao.id)
     .maybeSingle();
@@ -23,6 +23,16 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/anexos/[
     // ?ver=1: abre no navegador (prévia em PDF ou imagem) em vez de baixar
     .createSignedUrl(anexo.caminho, 60, req.nextUrl.searchParams.get("ver") ? undefined : { download: anexo.nome_arquivo });
   if (!data?.signedUrl) return new NextResponse("Arquivo indisponível.", { status: 404 });
+
+  // Registro de acesso ao arquivo (só para usuários logados do órgão; o portal público não registra).
+  const { data: claims } = await supabase.auth.getClaims();
+  if (claims?.claims?.sub) {
+    await supabase.rpc("registrar_evento", {
+      p_orgao: orgao.id,
+      p_acao: req.nextUrl.searchParams.get("ver") ? "visualizacao_anexo" : "download_anexo",
+      p_detalhes: { anexo: id, documento: anexo.documento_id, arquivo: anexo.nome_arquivo },
+    });
+  }
 
   return NextResponse.redirect(data.signedUrl);
 }

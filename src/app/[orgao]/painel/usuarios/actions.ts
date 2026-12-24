@@ -8,7 +8,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { Papel } from "@/lib/tipos";
 
-const PAPEIS: Papel[] = ["administrador", "gestor", "editor", "consulta"];
+const PAPEIS: Papel[] = ["administrador", "gestor", "editor", "consulta", "auditor"];
 
 function lerPapel(valor: FormDataEntryValue | null): Papel | null {
   return PAPEIS.includes(valor as Papel) ? (valor as Papel) : null;
@@ -65,11 +65,26 @@ export async function alterarMembro(_: EstadoFormulario, dados: FormData): Promi
   } else {
     const papel = lerPapel(dados.get("papel"));
     if (!papel) return { erro: "Perfil inválido." };
+    const setorPrincipal = String(dados.get("setor_id") ?? "") || null;
     resultado = await supabase.from("membros").update({
       papel,
-      setor_id: String(dados.get("setor_id") ?? "") || null,
+      setor_id: setorPrincipal,
       cargo: String(dados.get("cargo") ?? "").trim() || null,
+      acesso_total: dados.get("acesso_total") === "on",
+      ver_dados_pessoais: dados.get("ver_dados_pessoais") === "on",
     }, { count: "exact" }).eq("orgao_id", orgao.id).eq("usuario_id", usuarioId);
+    if (!resultado.error && resultado.count) {
+      // Setores secundários: substitui a lista inteira.
+      const secundarios = [...new Set(dados.getAll("secundarios").map(String))].filter((s) => s && s !== setorPrincipal);
+      const apagar = await supabase.from("membro_setores").delete().eq("orgao_id", orgao.id).eq("usuario_id", usuarioId);
+      if (apagar.error) return { erro: mensagemErro(apagar.error) };
+      if (secundarios.length) {
+        const incluir = await supabase.from("membro_setores").insert(
+          secundarios.map((setor_id) => ({ orgao_id: orgao.id, usuario_id: usuarioId, setor_id })),
+        );
+        if (incluir.error) return { erro: mensagemErro(incluir.error) };
+      }
+    }
   }
   if (resultado.error) return { erro: mensagemErro(resultado.error) };
   if (!resultado.count) return { erro: "Nada foi alterado. Confira se a sessão está validada com 2FA." };
@@ -86,4 +101,21 @@ async function definirLotacao(orgaoId: string, email: string, dados: FormData) {
   const supabase = await createClient();
   const { data } = await supabase.from("usuarios").select("id").eq("email", email).maybeSingle();
   if (data) await supabase.from("membros").update({ setor_id: setor, cargo }).eq("orgao_id", orgaoId).eq("usuario_id", data.id);
+}
+
+// Nome e CPF só mudam aqui, com justificativa (fica na auditoria com os valores anteriores).
+export async function retificarIdentidade(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = String(dados.get("orgao") ?? "");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("retificar_identidade", {
+    p_orgao: orgao.id,
+    p_usuario: String(dados.get("usuario") ?? ""),
+    p_nome: String(dados.get("nome") ?? "").trim(),
+    p_cpf: String(dados.get("cpf") ?? "").trim(),
+    p_justificativa: String(dados.get("justificativa") ?? "").trim(),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/usuarios`);
+  return { ok: "Identidade retificada. A alteração ficou registrada na auditoria." };
 }

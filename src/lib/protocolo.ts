@@ -237,3 +237,8 @@ export function arvoreSetores<T extends { id: string; nome: string; pai_id: stri
   visitar(null, 0);
   return saida;
 }
+
+// Momento de N minutos atrás em milissegundos (trava de edição de rascunho).
+export function minutosAtras(minutos: number) {
+  return Date.now() - minutos * 60 * 1000;
+}

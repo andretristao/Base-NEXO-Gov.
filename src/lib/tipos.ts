@@ -1,6 +1,6 @@
 export type TipoOrgao = "prefeitura" | "camara" | "conselho" | "autarquia" | "consorcio";
 
-export type Papel = "administrador" | "gestor" | "editor" | "consulta";
+export type Papel = "administrador" | "gestor" | "editor" | "consulta" | "auditor";
 
 export type Orgao = {
   id: string;
@@ -30,6 +30,7 @@ export const rotuloPapel: Record<Papel, string> = {
   gestor: "Gestor",
   editor: "Editor",
   consulta: "Consulta",
+  auditor: "Auditoria institucional",
 };
 
 export const rotuloTipo: Record<TipoOrgao, string> = {

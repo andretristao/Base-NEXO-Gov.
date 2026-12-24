@@ -30,7 +30,7 @@ export const carregarConfiguracao = cache(async (orgaoId: string): Promise<Confi
   };
 });
 
-export type Pessoa = { usuario_id: string; nome: string; setor_id: string | null; cargo: string | null };
+export type Pessoa = { usuario_id: string; nome: string; setor_id: string | null; cargo: string | null; afastado_ate: string | null };
 
 // Usuários ativos do órgão (nome, setor e cargo) para escolher responsável e autorizados.
 export const carregarPessoas = cache(async (orgaoId: string): Promise<Pessoa[]> => {
@@ -49,4 +49,44 @@ export const carregarLotacao = cache(async (orgaoId: string, usuarioId: string) 
     .eq("usuario_id", usuarioId)
     .maybeSingle();
   return { setor_id: (data?.setor_id as string | null) ?? null, cargo: (data?.cargo as string | null) ?? null };
+});
+
+export type Permissoes = {
+  acessoTotal: boolean;
+  verDadosPessoais: boolean;
+  setorPrincipal: string | null;
+  setoresSecundarios: string[];
+};
+
+// O que o usuário logado alcança no órgão (equipe NEXO e administrador: tudo).
+export const carregarPermissoes = cache(async (orgaoId: string, usuarioId: string, papel: string): Promise<Permissoes> => {
+  const supabase = await createClient();
+  const [{ data: m }, { data: sec }] = await Promise.all([
+    supabase.from("membros").select("setor_id, acesso_total, ver_dados_pessoais")
+      .eq("orgao_id", orgaoId).eq("usuario_id", usuarioId).maybeSingle(),
+    supabase.from("membro_setores").select("setor_id").eq("orgao_id", orgaoId).eq("usuario_id", usuarioId),
+  ]);
+  const tudo = papel === "superadmin" || papel === "administrador";
+  return {
+    acessoTotal: tudo || papel === "auditor" || !!m?.acesso_total,
+    verDadosPessoais: tudo || !!m?.ver_dados_pessoais,
+    setorPrincipal: (m?.setor_id as string | null) ?? null,
+    setoresSecundarios: (sec ?? []).map((s) => s.setor_id as string),
+  };
+});
+
+export type Etiqueta = { id: string; nome: string; cor: string };
+
+export const carregarEtiquetas = cache(async (orgaoId: string): Promise<Etiqueta[]> => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("etiquetas").select("id, nome, cor").eq("orgao_id", orgaoId).order("nome");
+  return (data ?? []) as Etiqueta[];
+});
+
+export type Assunto = { id: string; nome: string; pai_id: string | null; setor_id: string | null; ativo: boolean };
+
+export const carregarAssuntos = cache(async (orgaoId: string): Promise<Assunto[]> => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo").eq("orgao_id", orgaoId).order("nome");
+  return (data ?? []) as Assunto[];
 });
