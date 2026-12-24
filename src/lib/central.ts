@@ -72,11 +72,34 @@ export type ProtocoloCentral = Comprovante & {
   situacao: string;
   aberto: boolean;
   arquivado_em: string | null;
+  encerrado_em: string | null;
+  titular: boolean;
+  papel: PapelRepresentacao | null;
+  pode_interagir: boolean;
+  representantes: { id: string; nome: string; papel: PapelRepresentacao; geral: boolean }[];
   setores: string[];
-  movimentacoes: { data: string; etapa: string; setor: string | null }[];
-  interacoes: { id: number; lado: "externo" | "interno"; autor: string; texto: string; criado_em: string; anexos: ArquivoCentral[] }[];
+  movimentacoes: { data: string; etapa: string; setor: string | null; tipo: string }[];
+  interacoes: { id: number; lado: "externo" | "interno"; autor: string; proprio: boolean; texto: string; criado_em: string; anexos: ArquivoCentral[] }[];
   anexos: ArquivoCentral[];
   avaliacao: { nota: number; comentario: string | null; criado_em: string } | null;
+};
+
+export type PapelRepresentacao = "procurador" | "representante_legal" | "interessado";
+
+export const ROTULO_PAPEL_EXTERNO: Record<PapelRepresentacao, string> = {
+  procurador: "Procurador (age por você)",
+  representante_legal: "Representante legal",
+  interessado: "Interessado (só acompanha)",
+};
+
+export type MinhaRepresentacao = {
+  id: string; sentido: "concedida" | "recebida"; nome: string; papel: PapelRepresentacao; documento_id: string | null;
+  protocolo: string | null; poderes: string | null; origem: "central" | "atendente"; valido_ate: string | null; criado_em: string;
+};
+
+export type ProtocoloRepresentado = {
+  id: string; protocolo: string; assunto: string; representado: string; papel: PapelRepresentacao;
+  situacao: string; setor: string | null; criado_em: string; concluido: boolean;
 };
 
 export type ItemMeusProtocolos = {

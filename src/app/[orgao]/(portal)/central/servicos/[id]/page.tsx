@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { aceitaOnline, ROTULO_FORMA, rotuloPrazo } from "@/lib/central";
 import { carregarCarta, carregarServico, carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
+import { carregarExigencias } from "@/lib/protocolo-dados";
 
 export async function generateMetadata({ params }: PageProps<"/[orgao]/central/servicos/[id]">): Promise<Metadata> {
   const { orgao: slug, id } = await params;
@@ -27,6 +28,7 @@ export default async function DetalheServico({ params }: PageProps<"/[orgao]/cen
     carregarServico(orgao.id, id), carregarCarta(orgao.id), carregarUsuarioCentral(orgao.id),
   ]);
   if (!servico || servico.situacao === "inativo") notFound();
+  const exigencias = servico.assunto_id ? (await carregarExigencias(orgao.id)).filter((e) => e.assunto_id === servico.assunto_id) : [];
   const categoria = carta.categorias.find((c) => c.id === servico.categoria_id);
   const setor = carta.setores.find((s) => s.id === servico.setor_id);
   const publicos = carta.publicos.filter((p) => servico.publicos.includes(p.id)).map((p) => p.nome);
@@ -67,6 +69,16 @@ export default async function DetalheServico({ params }: PageProps<"/[orgao]/cen
         <section aria-labelledby="t-documentos">
           <h2 id="t-documentos" className="text-lg font-semibold">Documentos e informações necessárias</h2>
           <Linhas texto={servico.documentos_necessarios} />
+          {exigencias.length > 0 && (
+            <ul className="mt-2 list-disc pl-6">
+              {exigencias.map((e) => (
+                <li key={e.id}>
+                  <strong>{e.nome}</strong>{e.obrigatorio ? " (obrigatório)" : " (opcional)"}
+                  {e.extensoes.length ? ` · ${e.extensoes.join(", ")}` : ""}{e.orientacao ? ` · ${e.orientacao}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
 

@@ -124,13 +124,19 @@ export async function salvarCadastro(_: EstadoFormulario, dados: FormData): Prom
 type Cliente = Awaited<ReturnType<typeof createClient>>;
 
 // Sobe os arquivos para a pasta do protocolo e registra como anexos visíveis ao requerente.
-async function enviarArquivosCentral(supabase: Cliente, orgaoId: string, documento: string, interacao: number | null, arquivos: File[]) {
-  const enviados: { nome: string; caminho: string; tipo: string; tamanho: number }[] = [];
-  for (const arquivo of arquivos) {
+type ArquivoEnvio = File | { arquivo: File; exigencia: string };
+
+async function enviarArquivosCentral(supabase: Cliente, orgaoId: string, documento: string, interacao: number | null, itens: ArquivoEnvio[]) {
+  const enviados: { nome: string; caminho: string; tipo: string; tamanho: number; exigencia?: string }[] = [];
+  for (const item of itens) {
+    const arquivo = item instanceof File ? item : item.arquivo;
     const caminho = `${orgaoId}/${documento}/central/${Date.now()}-${nomeSeguro(arquivo.name)}`;
     const envio = await supabase.storage.from("protocolo").upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
     if (envio.error) return `Não foi possível enviar ${arquivo.name}.`;
-    enviados.push({ nome: arquivo.name, caminho, tipo: arquivo.type || "application/octet-stream", tamanho: arquivo.size });
+    enviados.push({
+      nome: arquivo.name, caminho, tipo: arquivo.type || "application/octet-stream", tamanho: arquivo.size,
+      ...(item instanceof File ? {} : { exigencia: item.exigencia }),
+    });
   }
   if (!enviados.length) return null;
   const { error } = await supabase.rpc("central_registrar_anexos", { p_documento: documento, p_interacao: interacao, p_anexos: enviados });
@@ -155,6 +161,24 @@ export async function solicitarServico(_: EstadoFormulario, dados: FormData): Pr
   if (dados.get("declaracao") !== "on") return { erro: "Confirme que as informações são verdadeiras." };
 
   const supabase = await createClient();
+  // documentos exigidos pelo assunto do serviço: cada um tem seu campo de arquivo
+  const { data: servico } = await supabase.from("servicos").select("assunto_id").eq("id", texto(dados, "servico")).eq("orgao_id", orgao.id).maybeSingle();
+  const { data: exigencias } = servico?.assunto_id
+    ? await supabase.from("assunto_anexos").select("id, nome, obrigatorio, extensoes").eq("assunto_id", servico.assunto_id)
+    : { data: [] };
+  const exigidos: { arquivo: File; exigencia: string }[] = [];
+  for (const e of (exigencias ?? []) as { id: string; nome: string; obrigatorio: boolean; extensoes: string[] }[]) {
+    const lidos = lerArquivos(dados, `exig_${e.id}`);
+    if (typeof lidos === "string") return { erro: lidos };
+    if (e.obrigatorio && !lidos.length) return { erro: `Anexe o documento obrigatório: ${e.nome}.` };
+    for (const arquivo of lidos) {
+      const ext = arquivo.name.split(".").pop()?.toLowerCase() ?? "";
+      if (e.extensoes.length && !e.extensoes.includes(ext)) return { erro: `${e.nome} aceita só arquivos ${e.extensoes.join(", ")}.` };
+      exigidos.push({ arquivo, exigencia: e.id });
+    }
+  }
+  if (exigidos.length + arquivos.length > 10) return { erro: "Envie no máximo 10 arquivos nesta solicitação." };
+
   const { data, error } = await supabase.rpc("central_abrir_protocolo", {
     p_servico: texto(dados, "servico"),
     p_texto: textoParaHtml(descricao),
@@ -162,7 +186,7 @@ export async function solicitarServico(_: EstadoFormulario, dados: FormData): Pr
   });
   if (error) return { erro: mensagemErro(error) };
   const doc = data as { id: string };
-  const falha = await enviarArquivosCentral(supabase, orgao.id, doc.id, null, arquivos);
+  const falha = await enviarArquivosCentral(supabase, orgao.id, doc.id, null, [...exigidos, ...arquivos]);
   revalidatePath(`/${orgao.slug}/central/protocolos`);
   redirect(`/${orgao.slug}/central/protocolos/${doc.id}?novo=1${falha ? "&anexo=falhou" : ""}`);
 }
@@ -198,4 +222,34 @@ export async function avaliarAtendimento(_: EstadoFormulario, dados: FormData): 
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${orgao.slug}/central/protocolos/${documento}`);
   return { ok: "Obrigado pela avaliação." };
+}
+
+// O titular autoriza procurador ou interessado já cadastrado na Central (req. 131).
+export async function autorizarRepresentante(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const orgao = await orgaoDoFormulario(dados);
+  const usuario = await getUsuarioAtual();
+  if (!usuario) redirect(`/${orgao.slug}/central/entrar`);
+  const documento = texto(dados, "representante").replace(/\D/g, "");
+  if (documento.length !== 11 && documento.length !== 14) return { erro: "Informe o CPF ou CNPJ de quem você vai autorizar." };
+  const papel = texto(dados, "papel") === "interessado" ? "interessado" : "procurador";
+  const valido = texto(dados, "valido_ate");
+  const protocolo = texto(dados, "documento") || null;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("central_autorizar_representante", {
+    p_orgao: orgao.id, p_documento_representante: documento, p_papel: papel, p_documento: protocolo,
+    p_poderes: texto(dados, "poderes") || null, p_valido_ate: /^\d{4}-\d{2}-\d{2}$/.test(valido) ? valido : null,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(protocolo ? `/${orgao.slug}/central/protocolos/${protocolo}` : `/${orgao.slug}/central/procuradores`);
+  return { ok: papel === "procurador" ? "Procurador autorizado." : "Interessado autorizado a acompanhar." };
+}
+
+// Revogação pelo titular ou renúncia de quem foi autorizado.
+export async function revogarRepresentante(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const orgao = await orgaoDoFormulario(dados);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("revogar_representacao", { p_representacao: texto(dados, "representacao"), p_motivo: texto(dados, "motivo") || null });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${orgao.slug}/central`, "layout");
+  return { ok: "Autorização encerrada." };
 }

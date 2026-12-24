@@ -2,16 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Antirrobo } from "@/components/Antirrobo";
-import { CampoTexto, Formulario } from "@/components/Formulario";
+import { Campo, CampoSelecao, CampoTexto, Formulario } from "@/components/Formulario";
 import { TextoRico } from "@/components/TextoRico";
 import { turnstileSiteKey } from "@/lib/antiabuso";
 import { tamanhoLegivel } from "@/lib/arquivos";
-import { formatarDia, ROTULO_ABERTURA, type ArquivoCentral, type ProtocoloCentral } from "@/lib/central";
+import { formatarDia, ROTULO_ABERTURA, ROTULO_PAPEL_EXTERNO, type ArquivoCentral, type ProtocoloCentral } from "@/lib/central";
 import { carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
-import { formatarDataHora } from "@/lib/protocolo";
+import { formatarDataHora, rotuloMovimentacao } from "@/lib/protocolo";
 import { createClient } from "@/lib/supabase/server";
-import { avaliarAtendimento, enviarMensagem } from "../../actions";
+import { autorizarRepresentante, avaliarAtendimento, enviarMensagem, revogarRepresentante } from "../../actions";
 
 export const metadata: Metadata = { title: "Protocolo" };
 
@@ -55,6 +55,12 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
         </div>
       )}
 
+      {!p.titular && p.papel && (
+        <p className="mt-4 rounded border border-borda bg-fundo-suave p-3">
+          Você acompanha este protocolo como <strong>{ROTULO_PAPEL_EXTERNO[p.papel].toLowerCase()}</strong> de {p.requerente}.
+        </p>
+      )}
+
       <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Protocolo {p.protocolo}</h1>
@@ -65,7 +71,8 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
       </div>
 
       <dl className="mt-5 grid gap-4 rounded border border-borda p-5 sm:grid-cols-2 lg:grid-cols-4">
-        <div><dt className="text-sm text-texto-suave">Situação</dt><dd className="font-semibold">{p.aberto ? p.situacao : `Concluído · ${p.situacao}`}</dd></div>
+        <div><dt className="text-sm text-texto-suave">Situação</dt>
+          <dd className="font-semibold">{p.encerrado_em ? `Encerrado em ${formatarDataHora(p.encerrado_em)}` : p.aberto ? p.situacao : `Concluído · ${p.situacao}`}</dd></div>
         <div><dt className="text-sm text-texto-suave">Setor atual</dt><dd className="font-semibold">{p.setor ?? "Protocolo geral"}</dd></div>
         <div><dt className="text-sm text-texto-suave">Recebido em</dt><dd>{formatarDataHora(p.criado_em)}</dd></div>
         <div><dt className="text-sm text-texto-suave">Prazo previsto</dt><dd>{p.vence_em && p.aberto ? formatarDia(p.vence_em) : "—"}</dd></div>
@@ -87,7 +94,7 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
             {p.interacoes.map((i) => (
               <li key={i.id} className={`rounded border p-4 ${i.lado === "interno" ? "border-orgao bg-fundo-suave" : "border-borda sm:ml-12"}`}>
                 <p className="text-sm">
-                  <strong>{i.lado === "interno" ? i.autor : "Você"}</strong>
+                  <strong>{i.lado === "interno" ? i.autor : i.proprio ? "Você" : i.autor}</strong>
                   <span className="text-texto-suave"> · {formatarDataHora(i.criado_em)}</span>
                 </p>
                 <p className="mt-1 whitespace-pre-line">{i.texto}</p>
@@ -97,7 +104,7 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
           </ol>
         ) : <p className="mt-2 text-texto-suave">Nenhuma mensagem ainda.</p>}
 
-        {p.aberto ? (
+        {p.aberto && p.pode_interagir ? (
           <Formulario acao={enviarMensagem} botao="Enviar mensagem" className="mt-5 max-w-3xl space-y-4">
             <input type="hidden" name="orgao" value={slug} />
             <input type="hidden" name="documento" value={p.id} />
@@ -110,11 +117,49 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
             <Antirrobo chave={turnstileSiteKey} />
           </Formulario>
         ) : (
-          <p className="mt-4 text-texto-suave">Este protocolo foi concluído e não recebe novas mensagens.</p>
+          <p className="mt-4 text-texto-suave">
+            {!p.aberto ? (p.encerrado_em ? "Este protocolo foi encerrado e não recebe novas mensagens." : "Este protocolo foi concluído e não recebe novas mensagens.")
+              : "Você só acompanha este protocolo; quem pode enviar mensagens é o requerente ou o procurador."}
+          </p>
         )}
       </section>
 
-      {!p.aberto && (
+      {p.titular && (
+        <section aria-labelledby="t-representantes" className="mt-8 max-w-3xl rounded border border-borda p-5">
+          <h2 id="t-representantes" className="text-lg font-semibold">Procuradores e interessados</h2>
+          {p.representantes.length ? (
+            <ul className="mt-2 space-y-2">
+              {p.representantes.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-3">
+                  <span><strong>{r.nome}</strong> · {ROTULO_PAPEL_EXTERNO[r.papel]}{r.geral ? " · todos os seus protocolos" : ""}</span>
+                  <Formulario acao={revogarRepresentante} botao={<>Revogar<span className="sr-only"> autorização de {r.nome}</span></>} classeBotao="text-erro underline" className="">
+                    <input type="hidden" name="orgao" value={slug} />
+                    <input type="hidden" name="representacao" value={r.id} />
+                  </Formulario>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-1 text-texto-suave">Ninguém além de você acompanha este protocolo.</p>}
+          {p.aberto && (
+            <details className="mt-3">
+              <summary className="cursor-pointer font-semibold">Autorizar alguém neste protocolo</summary>
+              <Formulario acao={autorizarRepresentante} botao="Autorizar" className="mt-2 grid gap-3 sm:grid-cols-2">
+                <input type="hidden" name="orgao" value={slug} />
+                <input type="hidden" name="documento" value={p.id} />
+                <Campo id="rep-cpf" name="representante" rotulo="CPF ou CNPJ" required inputMode="numeric"
+                  ajuda="A pessoa precisa ter cadastro na Central." />
+                <CampoSelecao id="rep-papel" name="papel" rotulo="Autorizar como" defaultValue="procurador"
+                  opcoes={[{ valor: "procurador", rotulo: "Procurador (age por mim)" }, { valor: "interessado", rotulo: "Interessado (só acompanha)" }]} />
+                <Campo id="rep-validade" name="valido_ate" rotulo="Válido até (opcional)" type="date" />
+                <Campo id="rep-poderes" name="poderes" rotulo="Poderes (opcional)" />
+              </Formulario>
+            </details>
+          )}
+          <p className="mt-3 text-sm"><Link href={`/${slug}/central/procuradores`}>Autorizar para todos os meus protocolos</Link></p>
+        </section>
+      )}
+
+      {!p.aberto && p.titular && (
         <section aria-labelledby="t-avaliacao" className="mt-8 max-w-3xl rounded border border-borda p-5">
           <h2 id="t-avaliacao" className="text-lg font-semibold">Avalie o atendimento</h2>
           {p.avaliacao ? (
@@ -144,7 +189,7 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
           <thead>
             <tr className="border-b border-borda">
               <th scope="col" className="py-2 pr-3">Data</th>
-              <th scope="col" className="pr-3">Etapa</th>
+              <th scope="col" className="pr-3">Movimentação</th>
               <th scope="col">Setor</th>
             </tr>
           </thead>
@@ -152,7 +197,7 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
             {p.movimentacoes.map((m, i) => (
               <tr key={i} className="border-b border-borda">
                 <td className="py-2 pr-3">{formatarDataHora(m.data)}</td>
-                <td className="pr-3">{m.etapa}</td>
+                <td className="pr-3">{m.tipo === "tramitacao" || m.tipo === "encaminhamento" ? m.etapa : rotuloMovimentacao[m.tipo] ?? m.tipo}</td>
                 <td>{m.setor ?? "—"}</td>
               </tr>
             ))}

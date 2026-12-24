@@ -713,3 +713,101 @@ select public.central_avaliar(:'prot_ext', 5, 'Rápido e claro');
 select public.central_avaliar(:'prot_ext', 1);
 select 'avaliação gravada (esperado 5): ' || (public.central_protocolo(:'prot_ext')->'avaliacao'->>'nota');
 reset role;
+
+-- ===========================================================================
+\echo '--- F3b: assunto com prazo e anexos exigidos, encerramento, troca de assunto, procuradores'
+reset role; set request.jwt.claims = '';
+insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f3','procurador@x.br','{"nome":"Paulo Procurador"}');
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.assuntos (orgao_id,nome,setor_id,prazo_dias,prazo_uteis) values (:'P','Isenção de contribuição',:'s_rh',10,true);
+select id as ass_isen from public.assuntos where nome='Isenção de contribuição' \gset
+insert into public.assunto_anexos (orgao_id,assunto_id,nome,obrigatorio,extensoes) values (:'P',:'ass_isen','Laudo médico',true,'{.PDF, jpg}');
+select 'extensões normalizadas (esperado {pdf,jpg} ou {jpg,pdf}): ' || extensoes::text from public.assunto_anexos where assunto_id=:'ass_isen';
+select id as exig from public.assunto_anexos where assunto_id=:'ass_isen' \gset
+insert into public.servicos (orgao_id,nome,tipo_id,assunto_id) values (:'P','Isenção',:'t_req',:'ass_isen');
+select id as sv_isen from public.servicos where nome='Isenção' \gset
+set role anon; set request.jwt.claims = '';
+select 'anon vê documentos exigidos (esperado 1): ' || count(*) from public.assunto_anexos where assunto_id=:'ass_isen';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+update public.orgaos set central_limite_hora=50 where id=:'P';
+reset role; update public.orgaos set central_limite_hora=50 where id=:'P';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select (public.central_abrir_protocolo(:'sv_isen','Peço isenção por doença grave')->>'id') as prot_isen \gset
+select 'prazo do assunto, setor do assunto (esperado sim Recursos Humanos): ' || case when c->>'vence_em' is not null then 'sim' else 'não' end || ' ' || (c->>'setor') from (select public.central_comprovante(:'prot_isen') c) z;
+\echo '(esperado erro: extensão não aceita)'
+select public.central_registrar_anexos(:'prot_isen', null, jsonb_build_array(jsonb_build_object('nome','laudo.docx','caminho',:'P'||'/'||:'prot_isen'||'/central/1-laudo.docx','exigencia',:'exig')));
+select 'laudo em pdf aceito (esperado 1): ' || public.central_registrar_anexos(:'prot_isen', null, jsonb_build_array(jsonb_build_object('nome','laudo.PDF','caminho',:'P'||'/'||:'prot_isen'||'/central/2-laudo.pdf','exigencia',:'exig')));
+
+-- procurador
+reset role;
+insert into public.perfis_externos (orgao_id,usuario_id,nome,documento,email) values (:'P','00000000-0000-0000-0000-0000000000f3','Paulo Procurador','11144477735','procurador@x.br');
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+select 'procurador ainda não vê (esperado vazio): ' || coalesce(public.central_protocolo(:'prot_isen')::text, 'vazio');
+reset role;
+select id as perf_carlos from public.perfis_externos where usuario_id='00000000-0000-0000-0000-0000000000f1' \gset
+select id as perf_paulo from public.perfis_externos where usuario_id='00000000-0000-0000-0000-0000000000f3' \gset
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+\echo '(esperado erro: procurador se autoriza sozinho)'
+insert into public.representacoes (orgao_id,representado_id,representante_id,origem) values (:'P', :'perf_carlos', :'perf_paulo', 'central');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: CPF sem cadastro)'
+select public.central_autorizar_representante(:'P','98765432100','procurador');
+select public.central_autorizar_representante(:'P','111.444.777-35','procurador', null, 'Requerer e acompanhar benefícios') as rep1 \gset
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+select 'procurador vê os protocolos do representado (esperado >=2): ' || count(*) from public.central_protocolos_representados(:'P');
+select 'procurador vê o detalhe sem lista de representantes (esperado procurador 0): ' || (c->>'papel') || ' ' || jsonb_array_length(c->'representantes') from (select public.central_protocolo(:'prot_isen') c) z;
+select public.central_interagir(:'prot_isen','Junto procuração e laudo complementar') as int_proc \gset
+reset role;
+select 'mensagem identifica o procurador (esperado sim): ' || case when autor_nome like 'Paulo Procurador (procurador de Carlos%' then 'sim' else autor_nome end from public.documento_interacoes where id=:'int_proc';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+\echo '(esperado erro: procurador avalia)'
+select public.central_avaliar(:'prot_isen', 5);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select 'titular vê o representante (esperado 1): ' || jsonb_array_length(public.central_protocolo(:'prot_isen')->'representantes');
+select public.revogar_representacao(:'rep1', 'Não preciso mais');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+select 'revogado não vê mais (esperado vazio 0): ' || coalesce(public.central_protocolo(:'prot_isen')::text, 'vazio') || ' ' || (select count(*) from public.central_protocolos_representados(:'P'));
+\echo '(esperado erro: revogado interage)'
+select public.central_interagir(:'prot_isen','Ainda estou aqui');
+-- interessado só acompanha
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select public.central_autorizar_representante(:'P','11144477735','interessado', :'prot_isen') as rep2 \gset
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+select 'interessado acompanha sem interagir (esperado interessado false): ' || (c->>'papel') || ' ' || (c->>'pode_interagir') from (select public.central_protocolo(:'prot_isen') c) z;
+\echo '(esperado erro: interessado interage)'
+select public.central_interagir(:'prot_isen','Opinião');
+
+-- equipe: troca de assunto e encerramento
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+\echo '(esperado erro: trocar assunto sem justificativa pelo update)'
+update public.documentos set assunto_id=:'ass_lic' where id=:'prot_isen';
+\echo '(esperado erro: justificativa curta)'
+select public.alterar_assunto(:'prot_isen', :'ass_lic', 'x');
+select public.alterar_assunto(:'prot_isen', :'ass_lic', 'Pedido classificado errado na abertura');
+select 'troca registrada no histórico (esperado 1): ' || count(*) from public.tramitacoes where documento_id=:'prot_isen' and tipo='troca_assunto' and despacho like '%Isenção de contribuição%Licitações%';
+select 'prazo entrou no histórico (esperado >=1): ' || count(*) from public.tramitacoes where documento_id=:'prot_isen' and tipo='prazo';
+\echo '(esperado erro: encerrar pelo update direto)'
+update public.documentos set encerrado_em=now() where id=:'prot_isen';
+select public.encerrar_protocolo(:'prot_isen', true, 'Requerente desistiu por escrito');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: mensagem em protocolo encerrado)'
+select public.central_interagir(:'prot_isen','Quero continuar');
+select 'requerente vê encerrado e pode avaliar (esperado false): ' || (public.central_protocolo(:'prot_isen')->>'aberto');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.encerrar_protocolo(:'prot_isen', false, 'Requerente apresentou novo laudo');
+select 'reaberto (esperado true): ' || public.protocolo_aberto(:'prot_isen');
+select 'encerramento e reabertura no histórico (esperado 2): ' || count(*) from public.tramitacoes where documento_id=:'prot_isen' and tipo in ('encerramento','reabertura');
+\echo '(esperado erro: equipe registra representação sem comprovante)'
+insert into public.representacoes (orgao_id,representado_id,representante_id,origem)
+  select :'P', a.id, b.id, 'atendente' from public.perfis_externos a, public.perfis_externos b where a.documento='52998224725' and b.documento='11144477735' and a.orgao_id=:'P' and b.orgao_id=:'P';
+insert into public.representacoes (orgao_id,representado_id,representante_id,origem,comprovante,papel)
+  select :'P', a.id, b.id, 'atendente', 'Procuração pública, Cartório do 1º Ofício, livro 12, fl. 30', 'representante_legal'
+  from public.perfis_externos a, public.perfis_externos b where a.documento='52998224725' and b.documento='11144477735' and a.orgao_id=:'P' and b.orgao_id=:'P';
+select 'equipe vê as representações (esperado 3): ' || count(*) from public.representacoes where orgao_id=:'P';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select 'titular lista as que concedeu (esperado >=1, só concedida): ' || count(*) || ' ' || string_agg(distinct sentido, ',') from public.central_minhas_representacoes(:'P');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f3","aal":"aal1"}';
+select 'procurador lista as que recebeu (esperado só recebida): ' || string_agg(distinct sentido, ',') from public.central_minhas_representacoes(:'P');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'outro externo não vê representações alheias (esperado 0): ' || count(*) from public.central_minhas_representacoes(:'P');
+reset role;
