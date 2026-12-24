@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { EstadoFormulario } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
+import { emailConfigurado, enviarEmail, escaparHtml } from "@/lib/email";
 import { mensagemErro } from "@/lib/erros";
+import { origemAtual } from "@/lib/verificacao";
 import { createClient } from "@/lib/supabase/server";
 
 const EDITORES = ["administrador", "gestor", "editor"] as const;
@@ -698,4 +700,59 @@ export async function registrarRecebimento(_: EstadoFormulario, dados: FormData)
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${slug}/painel/documentos/${id}`);
   return { ok: `Recebimento nº ${data.numero} registrado. Imprima o comprovante para as assinaturas.` };
+}
+
+// Ofício eletrônico a destinatário externo (req. 081-084): gera o link único, envia por e-mail
+// e registra o aceite ou a falha do provedor. O texto do e-mail não leva o conteúdo do ofício,
+// só o aviso e o link, para que a leitura fique registrada.
+export async function enviarOficioExterno(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const supabase = await createClient();
+  let nome = texto(dados, "nome");
+  let email = texto(dados, "email").toLowerCase();
+  const contato = texto(dados, "contato_id") || null;
+  if (contato) {
+    const { data: c } = await supabase.from("contatos").select("nome, email").eq("id", contato).maybeSingle();
+    if (!c) return { erro: "Contato não encontrado." };
+    nome = nome || c.nome;
+    email = email || (c.email ?? "");
+  }
+  if (nome.length < 2) return { erro: "Informe o nome do destinatário." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { erro: "Informe um e-mail válido para o destinatário." };
+  if (!emailConfigurado()) return { erro: "O envio de e-mail ainda não foi configurado no servidor (RESEND_API_KEY)." };
+
+  const { data: criado, error } = await supabase.rpc("criar_envio_oficio", { p_documento: id, p_nome: nome, p_email: email, p_contato: contato });
+  if (error) return { erro: mensagemErro(error) };
+  const { id: envioId, token } = criado as { id: string; token: string };
+  const { data: doc } = await supabase.from("documentos").select("numero, ano, assunto, tipos_documento(nome, sigla)").eq("id", id).single();
+  const tipo = (doc?.tipos_documento ?? null) as unknown as { nome: string; sigla: string } | null;
+  const titulo = `${tipo?.nome ?? "Ofício"} nº ${doc?.numero ?? "s/n"}/${doc?.ano ?? ""}`;
+  const link = `${await origemAtual()}/${slug}/oficio/${token}`;
+  const assunto = `${titulo} · ${orgao.nome}`;
+  const html = `<p>Prezado(a) ${escaparHtml(nome)},</p>
+<p>${escaparHtml(orgao.nome)} enviou a você o <strong>${escaparHtml(titulo)}</strong>${doc?.assunto ? `, sobre <em>${escaparHtml(doc.assunto)}</em>` : ""}.</p>
+<p><a href="${link}">Abrir o documento e responder</a></p>
+<p style="color:#555;font-size:13px">O link é pessoal e registra a leitura. Se não funcionar, copie e cole no navegador:<br>${link}</p>
+<p style="color:#555;font-size:13px">Mensagem automática; responda pela página do documento.</p>`;
+  const textoSimples = `Prezado(a) ${nome},\n\n${orgao.nome} enviou a você o ${titulo}${doc?.assunto ? `, sobre ${doc.assunto}` : ""}.\n\nAbra o documento e responda por este link pessoal, que registra a leitura:\n${link}\n\nMensagem automática; responda pela página do documento.`;
+  const resultado = await enviarEmail({
+    para: email, assunto, html, texto: textoSimples, responderPara: orgao.email_contato, idempotencia: `oficio-${envioId}`,
+  });
+  await supabase.rpc("registrar_envio_oficio", {
+    p_envio: envioId, p_ok: resultado.ok, p_provedor_id: resultado.ok ? resultado.id : null, p_erro: resultado.ok ? null : resultado.erro,
+  });
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return resultado.ok ? { ok: `Enviado a ${nome} <${email}>.` } : { erro: `O e-mail não foi aceito: ${resultado.erro}` };
+}
+
+export async function revogarEnvioOficio(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("revogar_envio_oficio", { p_envio: texto(dados, "envio") });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${texto(dados, "id")}`);
+  return { ok: "Link revogado. O destinatário não abre mais o documento por ele." };
 }
