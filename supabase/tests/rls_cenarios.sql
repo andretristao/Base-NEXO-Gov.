@@ -914,3 +914,52 @@ select 'link revogado não abre (esperado t): ' || (public.oficio_acessar(:'tok'
 \echo '(esperado erro: responder com link revogado)'
 select public.oficio_responder(:'tok', 'De novo');
 reset role;
+
+-- ===========================================================================
+\echo '--- F5a: assinatura eletrônica'
+update public.usuarios set cpf='11144477735' where id='00000000-0000-0000-0000-00000000000b';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'pedidos criados (esperado 2): ' || public.solicitar_assinaturas(:'doc_of', null,
+  '[{"usuario_id":"00000000-0000-0000-0000-00000000000b","funcao":"Diretor","ordem":1},{"usuario_id":"00000000-0000-0000-0000-00000000000d","funcao":"Presidente","ordem":2,"modalidade":"qualificada"}]'::jsonb);
+\echo '(esperado erro: signatário de fora do órgão)'
+select public.solicitar_assinaturas(:'doc_of', null, '[{"usuario_id":"00000000-0000-0000-0000-0000000000f2"}]'::jsonb);
+select id as sol_b from public.solicitacoes_assinatura where documento_id=:'doc_of' and ordem=1 \gset
+select id as sol_d from public.solicitacoes_assinatura where documento_id=:'doc_of' and ordem=2 \gset
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D ainda não está na vez (esperado f): ' || public.vez_de_assinar(:'sol_d');
+\echo '(esperado erro: D fora da ordem)'
+select public.registrar_versao_pdf(:'sol_d', '10000000-0000-0000-0000-000000000001/' || :'doc_of' || '/assinados/v1.pdf', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, 'base');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal1"}';
+select 'sem 2FA não é a vez (esperado f): ' || public.vez_de_assinar(:'sol_b');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: caminho de outro documento)'
+select public.registrar_versao_pdf(:'sol_b', 'x/y/assinados/v1.pdf', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, 'base');
+select public.registrar_versao_pdf(:'sol_b', '10000000-0000-0000-0000-000000000001/' || :'doc_of' || '/assinados/v1.pdf', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, 'base') as ver1 \gset
+\echo '(esperado erro: segunda versão base)'
+select public.registrar_versao_pdf(:'sol_b', '10000000-0000-0000-0000-000000000001/' || :'doc_of' || '/assinados/v1b.pdf', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, 'base');
+\echo '(esperado erro: CPF do certificado diferente do cadastro)'
+select public.registrar_assinatura(:'sol_b', 'qualificada', :'ver1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, '{}', '39053344705', null, null);
+select public.registrar_assinatura(:'sol_b', 'avancada', :'ver1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, null, null, '127.0.0.1', 'teste') is not null as assinou_b \gset
+select 'B assinou (esperado assinada 11144477735): ' || s.situacao || ' ' || a.cpf from public.solicitacoes_assinatura s join public.assinaturas a on a.solicitacao_id=s.id where s.id=:'sol_b';
+\echo '(esperado erro: assinar de novo)'
+select public.registrar_assinatura(:'sol_b', 'avancada', :'ver1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, null, null, null, null);
+\echo '(esperado erro: alterar documento assinado)'
+update public.documentos set texto='<p>mudou</p>' where id=:'doc_of';
+\echo '(esperado erro: assinatura não é alterada nem por quem assinou)'
+update public.assinaturas set nome='outro' where solicitacao_id=:'sol_b';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'agora é a vez de D (esperado t): ' || public.vez_de_assinar(:'sol_d');
+\echo '(esperado erro: D precisa de qualificada)'
+select public.registrar_assinatura(:'sol_d', 'avancada', :'ver1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 100, null, null, null, null);
+select public.encerrar_solicitacao_assinatura(:'sol_d', 'recusada', 'Texto precisa de ajuste');
+select 'D recusou (esperado recusada): ' || situacao from public.solicitacoes_assinatura where id=:'sol_d';
+select 'histórico de assinatura (esperado 3): ' || count(*) from public.tramitacoes where documento_id=:'doc_of' and tipo='assinatura';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'externo não vê assinaturas (esperado 0 0): ' || (select count(*) from public.assinaturas) || ' ' || (select count(*) from public.pdf_versoes);
+set role anon; set request.jwt.claims = '';
+select 'conferência pelo hash (esperado versão 1, 1 assinatura): ' || (r->>'versao') || ' ' || jsonb_array_length(r->'assinaturas') from (select public.versao_por_hash('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') r) x;
+select 'hash desconhecido (esperado t): ' || (public.versao_por_hash('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb') is null);
+select public.registrar_verificacao('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'oficio.pdf', true, 1, '{"ok":true}') is not null as registrou \gset
+reset role;
+select 'verificação ligada ao documento (esperado t): ' || (documento_id=:'doc_of') from public.verificacoes_assinatura where sha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+reset role;

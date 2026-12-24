@@ -2,12 +2,12 @@
 // DejaVu embutidas, perfil de cor sRGB, metadados XMP e identificador do arquivo.
 // O texto rico (HTML já sanitizado) é diagramado aqui: parágrafos, títulos, listas,
 // citação, tabela, imagem, negrito, itálico, sublinhado, riscado, cor, tamanho e alinhamento.
-import fontkit from "@pdf-lib/fontkit";
+import fontkit from "@cantoo/fontkit";
 import { parseDocument } from "htmlparser2";
 import type { ChildNode, Element } from "domhandler";
 import {
   PDFDocument, PDFFont, PDFHexString, PDFName, PDFPage, PDFString, rgb, type PDFImage, type RGB,
-} from "pdf-lib";
+} from "@cantoo/pdf-lib";
 import QRCode from "qrcode";
 
 export type Recursos = { regular: Uint8Array; negrito: Uint8Array; italico: Uint8Array; negritoItalico: Uint8Array; icc: Uint8Array };
