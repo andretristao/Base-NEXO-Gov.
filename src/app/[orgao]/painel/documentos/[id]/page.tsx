@@ -8,14 +8,15 @@ import { mascararDocumentos } from "@/lib/dados-pessoais";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import {
   arvoreSetores, formatarData, formatarDataHora, formatarTamanho, identificacao, rotuloNatureza, rotuloNivel,
-  rotuloPrazo, situacaoDocumento, situacaoPrazo, type NivelAcesso,
+  rotuloMovimentacao, rotuloPrazo, situacaoDocumento, situacaoPrazo, type NivelAcesso,
 } from "@/lib/protocolo";
-import { carregarAssuntos, carregarConfiguracao, carregarEtiquetas, carregarLotacao, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
+import { carregarAssuntos, carregarConfiguracao, carregarEtiquetas, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import {
-  alterarPrazo, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, darCiencia, enviarAnexo, excluirDocumento,
+  alterarPrazo, alternarSilencio, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, enviarAnexo, excluirDocumento,
   removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
+import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
 
 export const metadata: Metadata = { title: "Documento" };
 
@@ -27,12 +28,12 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   // Registra a leitura antes de ler (a própria abertura já conta).
   await supabase.rpc("registrar_leitura", { p_documento: id });
 
-  const [{ data: doc }, { data: historico }, { data: anexos }, { data: destinosCirc }, { data: acessos }, { data: leituras }, config, equipe, lotacao,
+  const [{ data: doc }, { data: historico }, { data: anexos }, { data: destinosCirc }, { data: acessos }, { data: leituras }, config, equipe,
     { data: prazos }, { data: etiquetasDoc }, etiquetas, assuntos, permissoes] =
     await Promise.all([
       supabase.from("documentos").select("*").eq("id", id).eq("orgao_id", orgao.id).maybeSingle(),
       supabase.from("tramitacoes")
-        .select("id, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em, setor_usuario_nome")
+        .select("id, numero, tipo, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em, setor_usuario_nome")
         .eq("documento_id", id).order("id"),
       supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id").eq("documento_id", id).order("criado_em"),
       supabase.from("documento_destinos").select("id, setor_id, ciente_em, ciente_por").eq("documento_id", id),
@@ -40,7 +41,6 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       supabase.from("leituras").select("usuario_id, primeira_em, ultima_em").eq("documento_id", id).order("primeira_em"),
       carregarConfiguracao(orgao.id),
       carregarPessoas(orgao.id),
-      carregarLotacao(orgao.id, usuario.id),
       supabase.from("documento_prazos")
         .select("id, descricao, vence_em, setor_id, responsavel_id, justificativa, concluido_em, concluido_por, criado_por, criado_em")
         .eq("documento_id", id).order("vence_em"),
@@ -50,6 +50,12 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       carregarPermissoes(orgao.id, usuario.id, papel),
     ]);
   if (!doc) notFound();
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }] = await Promise.all([
+    supabase.rpc("setores_envolvidos", { p_documento: id }),
+    supabase.rpc("meus_setores", { p_orgao: orgao.id }),
+    supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
+    supabase.from("documento_silenciados").select("documento_id").eq("documento_id", id).eq("usuario_id", usuario.id).maybeSingle(),
+  ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
   const etapaAtual = config.etapas.find((e) => e.id === doc.etapa_id);
@@ -85,7 +91,6 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   const titulo = identificacao(tipo.sigla, doc.numero, doc.ano);
   const nivel = doc.nivel_acesso as NivelAcesso;
   const prazo = situacaoPrazo(doc.prazo);
-  const gestao = papel === "superadmin" || papel === "administrador" || papel === "gestor";
   const setoresArvore = arvoreSetores(config.setores.filter((s) => s.ativo));
   const siglaSetor = new Map(config.setores.map((s) => [s.id, s.sigla]));
   const opcoesPessoa = equipe.map((p) => ({
@@ -107,7 +112,12 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         <h1 className="text-2xl font-bold">{tipo.nome} · {titulo}</h1>
         {doc.prioridade === "urgente" && <span className="rounded border border-erro px-2 text-sm font-semibold text-erro">Urgente</span>}
         <span className="rounded border border-borda px-2 text-sm">{rotuloNivel[nivel]}</span>
-        <Link href={`/${slug}/imprimir/documento/${doc.id}`} className="ml-auto">Imprimir ou salvar em PDF</Link>
+        {doc.privado && <span className="rounded border border-erro px-2 text-sm font-semibold">Comunicação privada</span>}
+        {doc.informativa && <span className="rounded border border-borda px-2 text-sm">Meramente informativa</span>}
+        <span className="ml-auto flex flex-wrap gap-4">
+          <Link href={`/${slug}/imprimir/documento/${doc.id}`}>Imprimir ou salvar em PDF</Link>
+          <Link href={`/${slug}/imprimir/documento/${doc.id}?folha=rosto`}>Folha de rosto</Link>
+        </span>
       </div>
       <dl className="mt-4 grid gap-3 rounded border border-borda p-4 sm:grid-cols-3">
         <div><dt className="text-sm text-texto-suave">Protocolo</dt><dd className="font-semibold">{doc.protocolo}</dd></div>
@@ -123,6 +133,13 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         </div>
         {doc.destinatario && <div><dt className="text-sm text-texto-suave">Destinatário externo</dt><dd>{mascarar(doc.destinatario)}</dd></div>}
         {assuntoAtual && <div><dt className="text-sm text-texto-suave">Classificação do assunto</dt><dd>{assuntoAtual.nome}</dd></div>}
+        {doc.codigo_verificador && (
+          <div>
+            <dt className="text-sm text-texto-suave">Código verificador</dt>
+            <dd><Link href={`/verificar?codigo=${doc.codigo_verificador}`} className="font-mono">{doc.codigo_verificador}</Link></dd>
+          </div>
+        )}
+        {doc.arquivar_em && <div><dt className="text-sm text-texto-suave">Arquivamento automático</dt><dd>{formatarData(`${doc.arquivar_em}T12:00:00-03:00`)}</dd></div>}
         <div><dt className="text-sm text-texto-suave">Protocolado em</dt><dd>{formatarDataHora(doc.criado_em)}{doc.criado_por ? ` por ${nomes.get(doc.criado_por) ?? "—"}` : ""}</dd></div>
         <div>
           <dt className="text-sm text-texto-suave">Publicação</dt>
@@ -362,44 +379,16 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         </section>
       )}
 
-      {(destinosCirc?.length ?? 0) > 0 && (
-        <section aria-labelledby="titulo-destinos" className="mt-8">
-          <h2 id="titulo-destinos" className="text-xl font-semibold">Setores de destino e ciência</h2>
-          <table className="mt-3 w-full max-w-3xl border-collapse text-left text-sm">
-            <caption className="sr-only">Ciência de cada setor de destino</caption>
-            <thead>
-              <tr className="border-b border-borda">
-                <th scope="col" className="py-2 pr-3">Setor</th>
-                <th scope="col" className="pr-3">Ciência</th>
-                <th scope="col"><span className="sr-only">Ação</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {destinosCirc!.map((d) => {
-                const setor = config.setores.find((s) => s.id === d.setor_id);
-                const meu = lotacao.setor_id === d.setor_id || gestao;
-                return (
-                  <tr key={d.id} className="border-b border-borda">
-                    <td className="py-2 pr-3">{setor ? `${setor.nome} (${setor.sigla})` : "—"}</td>
-                    <td className="pr-3">
-                      {d.ciente_em ? `${formatarDataHora(d.ciente_em)} por ${d.ciente_por ? nomes.get(d.ciente_por) ?? "—" : "—"}` : "Pendente"}
-                    </td>
-                    <td>
-                      {!d.ciente_em && meu && (
-                        <Formulario acao={darCiencia} botao={<>Dar ciência<span className="sr-only"> pelo setor {setor?.sigla}</span></>}
-                          classeBotao="underline" className="flex items-center gap-2">
-                          <input type="hidden" name="orgao" value={slug} />
-                          <input type="hidden" name="destino" value={d.id} />
-                        </Formulario>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </section>
-      )}
+      <SetoresEnvolvidos slug={slug} documentoId={doc.id} envolvidos={(envolvidos ?? []) as Envolvido[]}
+        meusSetores={permissoes.acessoTotal ? config.setores.map((x) => x.id) : ((meusSetores ?? []) as string[])}
+        setores={setoresArvore} podeEditar={podeEditar} arquivado={!!doc.arquivado_em} privado={doc.privado}
+        informativa={doc.informativa} circular={tipo.destinos_multiplos} respostas={(respostas ?? []) as Resposta[]} />
+
+      <Formulario acao={alternarSilencio} classeBotao="underline text-sm" className="mt-4"
+        botao={silencio ? "Voltar a receber avisos deste documento" : "Não receber avisos de novas movimentações deste documento"}>
+        {ocultos}
+        <input type="hidden" name="silenciar" value={silencio ? "nao" : "sim"} />
+      </Formulario>
 
       {nivel === "sigiloso" && (
         <section aria-labelledby="titulo-acesso" className="mt-8 rounded border border-borda p-5">
@@ -423,7 +412,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             ))}
             {(acessos ?? []).length === 0 && <li className="text-texto-suave">Nenhuma pessoa autorizada além do autor e do responsável.</li>}
           </ul>
-          {podeEditar && (
+          {doc.privado && <p className="mt-3 text-sm">Comunicação privada: a lista de acesso não pode ser ampliada.</p>}
+          {podeEditar && !doc.privado && (
             <Formulario acao={concederAcesso} botao="Autorizar" className="mt-4 flex max-w-xl flex-wrap items-end gap-3">
               {ocultos}
               <div className="min-w-64 flex-1">
@@ -442,8 +432,9 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             <caption className="sr-only">Movimentações do documento {titulo}, da mais antiga para a mais recente</caption>
             <thead>
               <tr className="border-b border-borda">
-                <th scope="col" className="py-2 pr-3">Data e hora</th>
-                <th scope="col" className="pr-3">Etapa</th>
+                <th scope="col" className="py-2 pr-3">Nº</th>
+                <th scope="col" className="pr-3">Data e hora</th>
+                <th scope="col" className="pr-3">Movimentação e etapa</th>
                 <th scope="col" className="pr-3">Setor e responsável</th>
                 <th scope="col" className="pr-3">Despacho</th>
                 <th scope="col">Quem movimentou</th>
@@ -452,8 +443,9 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             <tbody>
               {(historico ?? []).map((h) => (
                 <tr key={h.id} className="border-b border-borda align-top">
-                  <td className="py-2 pr-3 whitespace-nowrap">{formatarDataHora(h.criado_em)}</td>
-                  <td className="pr-3">{h.etapa_nome}</td>
+                  <td className="py-2 pr-3 font-semibold">{h.numero}</td>
+                  <td className="pr-3 whitespace-nowrap">{formatarDataHora(h.criado_em)}</td>
+                  <td className="pr-3"><span className="font-semibold">{rotuloMovimentacao[h.tipo] ?? h.tipo}</span><span className="block">{h.etapa_nome}</span></td>
                   <td className="pr-3">
                     {h.setor_nome ?? "—"}
                     {h.usuario_destino_nome && <span className="block">{h.usuario_destino_nome}</span>}

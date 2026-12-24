@@ -36,6 +36,7 @@ function Barra({ editor, telaCheia, alternarTelaCheia }: { editor: Editor; telaC
   const [link, setLink] = useState<string | null>(null);
   const [aviso, setAviso] = useState("");
   const arquivo = useRef<HTMLInputElement>(null);
+  const docx = useRef<HTMLInputElement>(null);
   const estado = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -62,6 +63,23 @@ function Barra({ editor, telaCheia, alternarTelaCheia }: { editor: Editor; telaC
       setAviso(`Imagem ${f.name} inserida.`);
     };
     leitor.readAsDataURL(f);
+  }
+
+  // Aproveita modelos institucionais em Word: converte o .docx em HTML no navegador.
+  async function importarDocx(f: File | undefined) {
+    if (!f) return;
+    if (!/\.docx$/i.test(f.name)) return setAviso("Escolha um arquivo .docx.");
+    if (f.size > 10 * 1024 * 1024) return setAviso("O arquivo passa de 10 MB.");
+    setAviso(`Importando ${f.name}…`);
+    try {
+      const mammoth = await import("mammoth");
+      const { value } = await mammoth.convertToHtml({ arrayBuffer: await f.arrayBuffer() });
+      if (editor.isEmpty) editor.chain().focus().setContent(value).run();
+      else c().insertContent(value).run();
+      setAviso(`${f.name} importado. Confira a formatação.`);
+    } catch {
+      setAviso("Não foi possível ler este .docx.");
+    }
   }
 
   function aplicarLink() {
@@ -109,6 +127,10 @@ function Barra({ editor, telaCheia, alternarTelaCheia }: { editor: Editor; telaC
         <Botao rotulo="Inserir imagem" onClick={() => arquivo.current?.click()}>Imagem</Botao>
         <input ref={arquivo} type="file" accept="image/*" className="sr-only" tabIndex={-1} aria-hidden
           onChange={(e) => { inserirImagem(e.target.files?.[0]); e.target.value = ""; }} />
+        <Botao rotulo="Importar arquivo do Word (.docx)" onClick={() => docx.current?.click()}>Importar DOCX</Botao>
+        <input ref={docx} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="sr-only" tabIndex={-1} aria-hidden
+          onChange={(e) => { void importarDocx(e.target.files?.[0]); e.target.value = ""; }} />
         <Botao rotulo="Inserir tabela 3 por 3" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>Tabela</Botao>
         {estado.tabela && (
           <>

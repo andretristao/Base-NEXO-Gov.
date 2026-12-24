@@ -509,3 +509,110 @@ select 'busca por termo, etiqueta e setor participante (esperado 1 1 1): '
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
 select 'C não encontra docs da pref (esperado 0): ' || count(*) from public.buscar_documentos(:'P', p_termo => 'limpeza');
 reset role;
+
+-- ===========================================================================
+-- F2 Documentos administrativos (A admin · B editor SAD · D gestor RH · E auditor)
+-- ===========================================================================
+reset role; set request.jwt.claims = '';
+update public.setores set responsavel_id=null where id=:'s_sad';
+select id as t_mem from public.tipos_documento where orgao_id=:'P' and sigla='MEM' \gset
+select id as t_circ from public.tipos_documento where orgao_id=:'P' and sigla='CIRC' \gset
+select e.id as e_arq from public.etapas e join public.tipos_documento t on t.fluxo_id=e.fluxo_id where t.id=:'t_mem' and e.natureza='arquivamento' limit 1 \gset
+
+\echo '--- F2: vários setores com conclusão individual'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,nivel_acesso) values (:'P',:'t_mem','Levantamento de bens','restrito');
+select id as doc_mult, codigo_verificador as cod_mult from public.documentos where assunto='Levantamento de bens' \gset
+select 'setor remetente e código (esperado SAD 14): ' || s.sigla || ' ' || length(d.codigo_verificador)
+  from public.documentos d join public.setores s on s.id=d.setor_origem_id where d.id=:'doc_mult';
+select 'encaminha a RH e PJ (esperado 2): ' || public.encaminhar_setores(:'doc_mult', array[:'s_rh',:'s_pj']::uuid[], 'Levantar bens do setor');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D (RH) vê o doc encaminhado (esperado 1): ' || count(*) from public.documentos where id=:'doc_mult';
+select 'D despacha no RH: ' || (public.movimentar_no_setor(:'doc_mult', :'s_rh', 'despacho', 'Em levantamento') is not null);
+\echo '(esperado erro: D não age pelo PJ)'
+select public.movimentar_no_setor(:'doc_mult', :'s_pj', 'despacho', 'Tentativa');
+select 'movimentações numeradas (esperado 1 tramitacao, 2 encaminhamento, 3 encaminhamento, 4 despacho): '
+  || string_agg(numero || ' ' || tipo, ', ' order by numero) from public.tramitacoes where documento_id=:'doc_mult';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+\echo '(esperado erro: arquivar com setores pendentes)'
+select public.tramitar_documento(:'doc_mult', :'e_arq', null, 'Arquivar');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select public.movimentar_no_setor(:'doc_mult', :'s_rh', 'resposta', 'Lista enviada', true);
+select 'situação por setor (esperado PJ pendente, RH concluído, SAD em andamento): '
+  || string_agg(sigla || ' ' || situacao, ', ' order by sigla) from public.setores_envolvidos(:'doc_mult');
+reset role;
+select 'autenticidade pública de restrito sem assunto (esperado Memorando t): '
+  || (public.verificar_autenticidade(lower(replace(:'cod_mult','-',' '))) ->> 'tipo') || ' '
+  || ((public.verificar_autenticidade(:'cod_mult') ->> 'assunto') is null);
+select 'código inexistente (esperado t): ' || (public.verificar_autenticidade('AAAA-BBBB-CCCC') is null);
+
+\echo '--- F2: comunicação privada'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,privado,nivel_acesso) values (:'P',:'t_mem','Assunto pessoal','t','publico');
+select id as doc_priv from public.documentos where assunto='Assunto pessoal' \gset
+insert into public.documento_acessos (documento_id,usuario_id,orgao_id) values (:'doc_priv','00000000-0000-0000-0000-00000000000d',:'P');
+select 'privado vira sigiloso (esperado sigiloso): ' || nivel_acesso from public.documentos where id=:'doc_priv';
+\echo '(esperado erro: incluir terceiro no privado)'
+insert into public.documento_acessos (documento_id,usuario_id,orgao_id) values (:'doc_priv','00000000-0000-0000-0000-00000000000e',:'P');
+\echo '(esperado erro: mudar o nível do privado)'
+update public.documentos set nivel_acesso='restrito' where id=:'doc_priv';
+\echo '(esperado erro: encaminhar privado)'
+select public.encaminhar_setores(:'doc_priv', array[:'s_rh']::uuid[]);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'admin não vê o privado (esperado 0): ' || count(*) from public.documentos where id=:'doc_priv';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'destinatário vê (esperado 1): ' || count(*) from public.documentos where id=:'doc_priv';
+
+\echo '--- F2: numeração, emissores e roteamento'
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.tipos_documento set numeracao='manual' where id=:'t_mem';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,numero) values (:'P',:'t_mem','Numerado à mão',77);
+select 'numeração manual (esperado 77): ' || numero from public.documentos where assunto='Numerado à mão';
+\echo '(esperado erro: número manual repetido)'
+insert into public.documentos (orgao_id,tipo_id,assunto,numero) values (:'P',:'t_mem','Repetido',77);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.tipos_documento set numeracao='geral', setores_emissores=array[:'s_pj']::uuid[] where id=:'t_mem';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: SAD não emite memorando)'
+insert into public.documentos (orgao_id,tipo_id,assunto) values (:'P',:'t_mem','Sem autorização');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.tipos_documento set setores_emissores=null where id=:'t_mem';
+insert into public.assuntos (orgao_id,nome,setor_id) values (:'P','Licitações e contratos',:'s_pj');
+select id as ass_lic from public.assuntos where nome='Licitações e contratos' \gset
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Pregão de papel',:'ass_lic');
+reset role;
+select 'assunto roteia ao setor (esperado PJ): ' || coalesce(s.sigla, '(etapa já define setor)')
+  from public.documentos d left join public.setores s on s.id=d.setor_id where d.assunto='Pregão de papel';
+update public.tipos_documento set numeracao='tipo' where id=:'t_mem';
+
+\echo '--- F2: circular informativa e respostas'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,informativa) values (:'P',:'t_circ','Horário de fim de ano','t');
+select id as circ_info from public.documentos where assunto='Horário de fim de ano' \gset
+insert into public.documento_destinos (orgao_id,documento_id,setor_id) values (:'P',:'circ_info',:'s_rh');
+\echo '(esperado erro: responder circular informativa)'
+insert into public.documento_respostas (orgao_id,documento_id,texto) values (:'P',:'circ_info','Ciente, mas...');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select public.dar_ciencia(id) from public.documento_destinos where documento_id=:'circ_info';
+select 'ciência conclui a informativa (esperado concluído): ' || situacao from public.setores_envolvidos(:'circ_info') where sigla='RH';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto) values (:'P',:'t_circ','Inventário anual');
+select id as circ from public.documentos where assunto='Inventário anual' \gset
+insert into public.documento_destinos (orgao_id,documento_id,setor_id) values (:'P',:'circ',:'s_rh');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+insert into public.documento_respostas (orgao_id,documento_id,texto,restrita) values (:'P',:'circ','Itens com defeito: 3','t');
+insert into public.documento_respostas (orgao_id,documento_id,texto) values (:'P',:'circ','RH concluiu o inventário');
+select 'autor vê as duas (esperado 2): ' || count(*) from public.documento_respostas where documento_id=:'circ';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'setor remetente vê as duas (esperado 2): ' || count(*) from public.documento_respostas where documento_id=:'circ';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.membros set acesso_total=true where orgao_id=:'P' and usuario_id='00000000-0000-0000-0000-00000000000c';
+select 'admin fora do setor remetente vê só a aberta (esperado 1): ' || count(*) from public.documento_respostas where documento_id=:'circ';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select public.arquivar_no_setor(id) from public.documento_destinos where documento_id=:'circ';
+select 'arquivada na caixa do RH (esperado arquivado no setor): ' || situacao from public.setores_envolvidos(:'circ') where sigla='RH';
+insert into public.documento_silenciados (documento_id,orgao_id) values (:'circ',:'P');
+select 'silenciou (esperado 1): ' || count(*) from public.documento_silenciados where documento_id=:'circ';
+reset role;

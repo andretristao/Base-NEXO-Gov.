@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
+import { SeletorSetor, SeletorSetores } from "@/components/SeletorSetores";
 import { EditorTexto } from "@/components/EditorTexto";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores, formatarDataExtenso, preencherModelo, rotuloCategoria, rotuloNivel } from "@/lib/protocolo";
@@ -69,7 +70,6 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
   };
 
   const setoresAtivos = arvoreSetores(config.setores.filter((s) => s.ativo));
-  const opcoesSetor = setoresAtivos.map((s) => ({ valor: s.id, rotulo: `${"— ".repeat(s.nivel)}${s.nome} (${s.sigla})` }));
   const siglaSetor = new Map(config.setores.map((s) => [s.id, s.sigla]));
   const opcoesPessoa = pessoas
     .filter((p) => p.usuario_id !== usuario.id)
@@ -117,26 +117,38 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
           )}
           <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." defaultValue={r("interessado")} />
 
+          {tipo.numeracao === "manual" && (
+            <Campo id="numero_manual" rotulo={`Número do ${tipo.nome.toLowerCase()}`} type="number" min={1} required
+              defaultValue={r("numero_manual")} ajuda="Este tipo usa numeração manual. O sistema não aceita número repetido no ano." />
+          )}
+
           {tipo.destinos_multiplos ? (
-            <fieldset className="rounded border border-borda p-4">
-              <legend className="px-1 font-semibold">Setores de destino</legend>
-              <p className="text-sm text-texto-suave">Cada setor marcado recebe a circular e registra a ciência.</p>
-              <div className="mt-2 grid gap-1 sm:grid-cols-2">
-                {setoresAtivos.map((s) => (
-                  <label key={s.id} className="flex items-center gap-2" style={{ paddingLeft: `${s.nivel}rem` }}>
-                    <input type="checkbox" name="destinos" value={s.id}
-                      defaultChecked={Array.isArray(rascunho?.dados?.destinos) && rascunho!.dados.destinos.includes(s.id)} /> {s.nome} ({s.sigla})
-                  </label>
-                ))}
+            <>
+              <SeletorSetores nome="destinos" legenda="Setores de destino" setores={setoresAtivos}
+                ajuda="Cada setor marcado recebe a circular, registra a ciência e conclui a sua parte."
+                iniciais={Array.isArray(rascunho?.dados?.destinos) ? (rascunho!.dados.destinos as string[]) : []} />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="flex items-start gap-2 rounded border border-borda p-3">
+                  <input type="checkbox" name="informativa" className="mt-1" defaultChecked={r("informativa") === "on"} />
+                  <span><strong>Meramente informativa</strong><span className="block text-sm text-texto-suave">Não admite respostas nem encaminhamento. A ciência conclui a parte do setor.</span></span>
+                </label>
+                <Campo id="arquivar_em" rotulo="Arquivar automaticamente em (opcional)" type="date" defaultValue={r("arquivar_em")}
+                  ajuda="Nessa data a circular sai das caixas dos setores de destino." />
               </div>
-            </fieldset>
+            </>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <CampoSelecao id="setor_destino" rotulo="Enviar para o setor" vazio="Não enviar agora (fica comigo)"
-                opcoes={opcoesSetor} defaultValue={r("setor_destino")} />
-              <CampoSelecao id="usuario_destino" rotulo="Responsável (opcional)" vazio="Qualquer pessoa do setor"
-                opcoes={opcoesPessoa} defaultValue={r("usuario_destino")} />
-            </div>
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SeletorSetor idCampo="setor_destino" rotulo="Enviar para o setor" vazio="Não enviar agora (fica comigo)"
+                  setores={setoresAtivos} inicial={r("setor_destino") ?? ""} />
+                <CampoSelecao id="usuario_destino" rotulo="Responsável (opcional)" vazio="Qualquer pessoa do setor"
+                  opcoes={opcoesPessoa} defaultValue={r("usuario_destino")} />
+              </div>
+              <label className="flex items-start gap-2 rounded border border-borda p-3">
+                <input type="checkbox" name="privado" className="mt-1" defaultChecked={r("privado") === "on"} />
+                <span><strong>Comunicação privada</strong><span className="block text-sm text-texto-suave">Só você e a pessoa responsável escolhida acima veem o documento, os despachos e os anexos. A privacidade não pode ser alterada depois.</span></span>
+              </label>
+            </>
           )}
 
           <fieldset className="rounded border border-borda p-4">
