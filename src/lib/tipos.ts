@@ -22,6 +22,8 @@ export type Orgao = {
   dominio: string | null;
   exigir_2fa: boolean;
   limite_usuarios: number | null;
+  setor_distribuicao_id?: string | null;
+  central_limite_hora?: number;
   ativo: boolean;
 };
 

@@ -22,6 +22,8 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
   assuntos: { nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano" },
   feriados: { data: "texto", descricao: "texto", tipo: "texto" },
+  carta_categorias: { nome: "texto", descricao: "opcional", icone: "texto", ordem: "numero", ativo: "booleano" },
+  carta_publicos: { nome: "texto", ordem: "numero", ativo: "booleano" },
 };
 
 function lerCampos(tabela: string, dados: FormData) {

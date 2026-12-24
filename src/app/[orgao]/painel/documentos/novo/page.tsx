@@ -116,6 +116,8 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
               ajuda="Nome, cargo e órgão ou empresa. Ex.: Sr. João Silva, Diretor da Escola Estadual X." />
           )}
           <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." defaultValue={r("interessado")} />
+          <Campo id="requerente_documento" rotulo="CPF/CNPJ do requerente externo (opcional)" inputMode="numeric"
+            ajuda="Atendimento no balcão, telefone ou carta: o protocolo fica no cadastro da pessoa na Central e ela acompanha por lá." />
 
           {tipo.numeracao === "manual" && (
             <Campo id="numero_manual" rotulo={`Número do ${tipo.nome.toLowerCase()}`} type="number" min={1} required

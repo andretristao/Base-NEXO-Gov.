@@ -16,7 +16,9 @@ import {
   alterarPrazo, alternarSilencio, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, enviarAnexo, excluirDocumento,
   removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
+import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
+import type { FormaAbertura, PerfilExterno } from "@/lib/central";
 
 export const metadata: Metadata = { title: "Documento" };
 
@@ -35,7 +37,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       supabase.from("tramitacoes")
         .select("id, numero, tipo, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em, setor_usuario_nome")
         .eq("documento_id", id).order("id"),
-      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id").eq("documento_id", id).order("criado_em"),
+      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id, interacao_id, externo").eq("documento_id", id).order("criado_em"),
       supabase.from("documento_destinos").select("id, setor_id, ciente_em, ciente_por").eq("documento_id", id),
       supabase.from("documento_acessos").select("usuario_id, criado_em").eq("documento_id", id),
       supabase.from("leituras").select("usuario_id, primeira_em, ultima_em").eq("documento_id", id).order("primeira_em"),
@@ -50,11 +52,21 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       carregarPermissoes(orgao.id, usuario.id, papel),
     ]);
   if (!doc) notFound();
-  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }] = await Promise.all([
+  const externo = !!doc.perfil_externo_id;
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }] = await Promise.all([
     supabase.rpc("setores_envolvidos", { p_documento: id }),
     supabase.rpc("meus_setores", { p_orgao: orgao.id }),
     supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
     supabase.from("documento_silenciados").select("documento_id").eq("documento_id", id).eq("usuario_id", usuario.id).maybeSingle(),
+    externo
+      ? supabase.from("perfis_externos").select("id, tipo, nome, documento, email, telefone, publico_id, cep, logradouro, numero, complemento, bairro, municipio, uf").eq("id", doc.perfil_externo_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    externo
+      ? supabase.from("documento_interacoes").select("id, lado, autor_nome, setor_nome, texto, criado_em, lida_requerente_em").eq("documento_id", id).order("id")
+      : Promise.resolve({ data: [] }),
+    externo
+      ? supabase.from("documento_avaliacoes").select("nota, comentario, criado_em").eq("documento_id", id).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
@@ -78,7 +90,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   const podeEditar = papel !== "consulta" && papel !== "auditor";
   const completo = permissoes.verDadosPessoais;
   const mascarar = (t: string | null) => mascararDocumentos(t, completo);
-  const anexosSoltos = (anexos ?? []).filter((a) => !a.tramitacao_id);
+  const anexosSoltos = (anexos ?? []).filter((a) => !a.tramitacao_id && !a.interacao_id);
   const anexosDespacho = new Map<number, typeof anexosSoltos>();
   for (const a of anexos ?? []) if (a.tramitacao_id) anexosDespacho.set(a.tramitacao_id, [...(anexosDespacho.get(a.tramitacao_id) ?? []), a]);
   const minhasEtiquetas = new Set((etiquetasDoc ?? []).map((e) => e.etiqueta_id as string));
@@ -132,6 +144,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             {doc.prazo ? `${formatarData(`${doc.prazo}T12:00:00-03:00`)} · ${rotuloPrazo[prazo!]}` : "Sem prazo"}
           </dd>
         </div>
+        {externo && <div><dt className="text-sm text-texto-suave">Requerente externo</dt><dd>{(perfilExterno as PerfilExterno | null)?.nome ?? "—"} · {doc.forma_abertura === "central" ? "aberto pela Central" : "aberto por atendente"}</dd></div>}
         {doc.destinatario && <div><dt className="text-sm text-texto-suave">Destinatário externo</dt><dd>{mascarar(doc.destinatario)}</dd></div>}
         {assuntoAtual && <div><dt className="text-sm text-texto-suave">Classificação do assunto</dt><dd>{assuntoAtual.nome}</dd></div>}
         {doc.codigo_verificador && (
@@ -378,6 +391,13 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
               accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" ajuda="Ficam ligados a esta movimentação no histórico. Até 4 MB cada." />
           </Formulario>
         </section>
+      )}
+
+      {externo && (
+        <AtendimentoRequerente slug={slug} documentoId={doc.id} forma={doc.forma_abertura as FormaAbertura}
+          perfil={perfilExterno as PerfilExterno | null} interacoes={(interacoes ?? []) as Interacao[]}
+          anexos={(anexos ?? []).filter((a) => a.interacao_id)} avaliacao={avaliacao}
+          podeResponder={podeEditar && !doc.arquivado_em} verCompleto={completo} />
       )}
 
       <SetoresEnvolvidos slug={slug} documentoId={doc.id} envolvidos={(envolvidos ?? []) as Envolvido[]}
