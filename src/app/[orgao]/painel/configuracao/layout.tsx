@@ -10,6 +10,8 @@ export default async function LayoutConfiguracao({ children, params }: LayoutPro
     { href: `${base}/setores`, rotulo: "Setores" },
     { href: `${base}/fluxos`, rotulo: "Fluxos e etapas" },
     { href: `${base}/tipos`, rotulo: "Tipos de documento" },
+    { href: `${base}/assuntos`, rotulo: "Assuntos" },
+    { href: `${base}/calendario`, rotulo: "Calendário e expediente" },
     { href: `${base}/fases`, rotulo: "Fases da sessão" },
   ];
 

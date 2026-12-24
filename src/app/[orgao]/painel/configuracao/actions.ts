@@ -20,6 +20,8 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
     destinos_multiplos: "booleano", destinatario_externo: "booleano",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
+  assuntos: { nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano" },
+  feriados: { data: "texto", descricao: "texto", tipo: "texto" },
 };
 
 function lerCampos(tabela: string, dados: FormData) {
@@ -92,4 +94,33 @@ export async function ativarComunicacao(_: EstadoFormulario, dados: FormData): P
 
   revalidatePath(`/${slug}/painel`, "layout");
   return { ok: "Comunicação institucional pronta: memorando, ofício, circular, despacho e parecer, com modelos de texto." };
+}
+
+export async function salvarExpediente(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = String(dados.get("orgao") ?? "");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const inicio = String(dados.get("expediente_inicio") ?? "");
+  const fim = String(dados.get("expediente_fim") ?? "");
+  const dias = dados.getAll("dias_expediente").map(Number).filter((d) => d >= 1 && d <= 7);
+  if (!/^\d{2}:\d{2}$/.test(inicio) || !/^\d{2}:\d{2}$/.test(fim) || inicio >= fim) return { erro: "Confira o horário de funcionamento." };
+  if (!dias.length) return { erro: "Marque ao menos um dia de expediente." };
+  const supabase = await createClient();
+  const { error, count } = await supabase.from("orgaos")
+    .update({ expediente_inicio: inicio, expediente_fim: fim, dias_expediente: dias }, { count: "exact" }).eq("id", orgao.id);
+  if (error) return { erro: mensagemErro(error) };
+  if (!count) return { erro: "Nada foi salvo. Confira se a sessão está validada com 2FA." };
+  revalidatePath(`/${slug}/painel/configuracao/calendario`);
+  return { ok: "Expediente salvo. Os próximos prazos em dias úteis já usam esta configuração." };
+}
+
+export async function carregarFeriadosNacionais(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = String(dados.get("orgao") ?? "");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const ano = Number(dados.get("ano"));
+  if (!Number.isInteger(ano) || ano < 2020 || ano > 2100) return { erro: "Ano inválido." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("carregar_feriados_nacionais", { p_orgao: orgao.id, p_ano: ano });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/configuracao/calendario`);
+  return { ok: `${data ?? 0} data(s) de ${ano} incluída(s). Inclua também os feriados municipais e estaduais.` };
 }

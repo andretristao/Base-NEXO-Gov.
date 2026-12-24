@@ -378,3 +378,134 @@ set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"a
 select 'C vê modelos e usuários da pref (esperado 0 0): ' || (select count(*) from public.modelos_documento where orgao_id='10000000-0000-0000-0000-000000000001')
   || ' ' || (select count(*) from public.usuarios_do_orgao('10000000-0000-0000-0000-000000000001'));
 reset role;
+
+-- ===========================================================================
+-- F1 Plataforma geral: acesso por setor, auditor, identidade, calendário, prazos,
+-- rascunhos, etiquetas e busca (A admin · B editor SAD · D gestor RH · E auditor)
+-- ===========================================================================
+\set P '10000000-0000-0000-0000-000000000001'
+reset role; set request.jwt.claims = '';
+insert into auth.users (id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-00000000000e','e@x.br','{"nome":"Eva"}');
+update public.orgaos set limite_usuarios=null where id=:'P';
+insert into public.membros (orgao_id,usuario_id,papel) values (:'P','00000000-0000-0000-0000-00000000000e','auditor');
+select id as s_sad from public.setores where orgao_id=:'P' and sigla='SAD' \gset
+select id as s_rh from public.setores where orgao_id=:'P' and sigla='RH' \gset
+select id as s_pj from public.setores where orgao_id=:'P' and sigla='PJ' \gset
+select id as e_tram from public.etapas where nome='Em tramitação' and orgao_id=:'P' \gset
+
+\echo '--- F1: acesso por setor'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.membros set acesso_total=false where orgao_id=:'P' and usuario_id='00000000-0000-0000-0000-00000000000b';
+insert into public.documentos (orgao_id,tipo_id,assunto,nivel_acesso)
+  select orgao_id,id,'Contrato de limpeza','restrito' from public.tipos_documento where orgao_id=:'P' and sigla='MEM';
+select id as doc_pj from public.documentos where assunto='Contrato de limpeza' \gset
+select public.tramitar_documento(:'doc_pj', :'e_tram', :'s_pj', 'Para o jurídico');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'B (só SAD) vê doc do PJ (esperado 0): ' || count(*) from public.documentos where id=:'doc_pj';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.membro_setores (orgao_id,usuario_id,setor_id) values (:'P','00000000-0000-0000-0000-00000000000b',:'s_pj');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'B com PJ secundário vê (esperado 1): ' || count(*) from public.documentos where id=:'doc_pj';
+select public.tramitar_documento(:'doc_pj', :'e_tram', :'s_sad', 'Devolvo à SAD');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+delete from public.membro_setores where usuario_id='00000000-0000-0000-0000-00000000000b' and setor_id=:'s_pj';
+select public.tramitar_documento(:'doc_pj', :'e_tram', :'s_rh', 'Ao RH');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'B vê porque o doc passou pela SAD (esperado 1): ' || count(*) from public.documentos where id=:'doc_pj';
+select public.tramitar_documento(:'doc_pj', :'e_tram', :'s_pj', 'B tenta mover doc que está no RH');
+select 'doc continua no RH (esperado RH): ' || s.sigla from public.documentos d join public.setores s on s.id=d.setor_id where d.id=:'doc_pj';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D gestor do RH (acesso total) movimenta (esperado ok)'; select public.tramitar_documento(:'doc_pj', :'e_tram', :'s_pj', 'RH devolve ao PJ');
+select 'histórico guarda setor de quem movimentou (esperado Recursos Humanos (RH)): ' || setor_usuario_nome
+  from public.tramitacoes where documento_id=:'doc_pj' order by id desc limit 1;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.membros set acesso_total=false where orgao_id=:'P' and usuario_id='00000000-0000-0000-0000-00000000000d';
+update public.setores set responsavel_id='00000000-0000-0000-0000-00000000000b' where id=:'s_sad';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'B responsável pela SAD alcança o RH subordinado (esperado t): ' || (:'s_rh'::uuid in (select public.meus_setores(:'P')));
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D (só RH) não alcança a SAD (esperado f): ' || (:'s_sad'::uuid in (select public.meus_setores(:'P')));
+reset role;
+
+\echo '--- F1: auditor'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"aal2"}';
+select 'auditor vê doc restrito e auditoria, não vê sigiloso (esperado 1 t 0): ' || (select count(*) from public.documentos where id=:'doc_pj')
+  || ' ' || ((select count(*) from public.auditoria where orgao_id=:'P') > 10)
+  || ' ' || (select count(*) from public.documentos where id=:'doc_sig');
+insert into public.documentos (orgao_id,tipo_id,assunto) select orgao_id,id,'auditor tenta' from public.tipos_documento where orgao_id=:'P' and sigla='MEM';
+reset role;
+
+\echo '--- F1: identidade'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select public.retificar_identidade(:'P','00000000-0000-0000-0000-00000000000b','Bruno','52998224725','correção');
+update public.usuarios set afastado_de=current_date, afastado_ate=current_date+10, afastamento_motivo='Férias' where id=auth.uid();
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.retificar_identidade(:'P','00000000-0000-0000-0000-00000000000b','Bruno Souza','11111111111','certidão');
+select public.retificar_identidade(:'P','00000000-0000-0000-0000-00000000000b','Bruno Souza','529.982.247-25','');
+select public.retificar_identidade(:'P','00000000-0000-0000-0000-00000000000b','Bruno Souza','529.982.247-25','Certidão de casamento');
+select 'A vê CPF completo; afastamento de B aparece (esperado 52998224725 t): ' || cpf || ' ' || (afastado_ate is not null)
+  from public.usuarios_do_orgao(:'P') where usuario_id='00000000-0000-0000-0000-00000000000b';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D vê CPF mascarado (esperado ***.982.247-**): ' || cpf from public.usuarios_do_orgao(:'P') where usuario_id='00000000-0000-0000-0000-00000000000b';
+reset role;
+select 'retificação auditada com justificativa (esperado 1 Certidão de casamento): ' || count(*) || ' ' || max(detalhes->>'justificativa')
+  from public.auditoria where acao='retificacao_identidade';
+
+\echo '--- F1: calendário e prazos'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select public.carregar_feriados_nacionais(:'P', 2026);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'feriados 2026 carregados (esperado 17): ' || public.carregar_feriados_nacionais(:'P', 2026);
+select 'Páscoa 2026 -> Paixão em 03/04 (esperado 2026-04-03): ' || data from public.feriados where orgao_id=:'P' and descricao='Paixão de Cristo';
+select '3 dias úteis após 23/12/2026 (esperado 2026-12-30): ' || public.calcular_prazo(:'P', '2026-12-23', 3, true);
+select '1 dia corrido após 23/12/2026 prorroga (esperado 2026-12-28): ' || public.calcular_prazo(:'P', '2026-12-23', 1, false);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documento_prazos (orgao_id,documento_id,descricao,vence_em) values (:'P',:'doc_pj','Juntar certidões','2027-01-10');
+insert into public.documento_prazos (orgao_id,documento_id,descricao,vence_em) values (:'P',:'doc_pj','Emitir parecer','2027-01-15');
+select id as prazo1 from public.documento_prazos where descricao='Juntar certidões' \gset
+update public.documento_prazos set vence_em='2027-01-20' where id=:'prazo1';
+update public.documento_prazos set vence_em='2027-01-20', justificativa='Pedido do interessado' where id=:'prazo1';
+select public.concluir_prazo(:'prazo1');
+update public.documento_prazos set concluido_em=null where id=:'prazo1';
+select 'prazos: 2, um concluído por B com data nova (esperado 2 1 2027-01-20): ' || count(*) || ' '
+  || count(*) filter (where concluido_por='00000000-0000-0000-0000-00000000000b') || ' '
+  || max(vence_em) filter (where concluido_em is not null)
+  from public.documento_prazos where documento_id=:'doc_pj';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'C (câmara) vê prazos da pref (esperado 0): ' || count(*) from public.documento_prazos;
+reset role;
+
+\echo '--- F1: rascunhos'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select (public.salvar_rascunho(:'P', null, null, null, 'Ofício ao TCE', '{"texto":"v1"}')->>'id') as rasc \gset
+select 'B salva v2 (esperado 2): ' || (public.salvar_rascunho(:'P', :'rasc', 1, null, 'Ofício ao TCE', '{"texto":"v2"}')->>'versao');
+select 'versão antiga dá conflito (esperado versao): ' || (public.salvar_rascunho(:'P', :'rasc', 1, null, 'x', '{"texto":"velho"}')->>'conflito');
+\echo '(esperado erro: rascunho só pela função salvar_rascunho)'
+insert into public.rascunhos (orgao_id, titulo) values (:'P', 'direto');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D não vê rascunho de B (esperado 0): ' || count(*) from public.rascunhos where id=:'rasc';
+reset role;
+update public.rascunhos set compartilhado=true where id=:'rasc';
+update public.membros set setor_id=:'s_sad' where orgao_id=:'P' and usuario_id='00000000-0000-0000-0000-00000000000d';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D no setor vê o compartilhado mas está travado por B (esperado 1 false): ' || (select count(*) from public.rascunhos where id=:'rasc')
+  || ' ' || (public.travar_rascunho(:'rasc')->>'livre');
+reset role;
+update public.membros set setor_id=:'s_rh' where orgao_id=:'P' and usuario_id='00000000-0000-0000-0000-00000000000d';
+
+\echo '--- F1: etiquetas e busca'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: editor não cria etiqueta)'
+insert into public.etiquetas (orgao_id,nome,cor) values (:'P','Urgente TCE','#b00020');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.etiquetas (orgao_id,nome,cor) values (:'P','Licitação','#1f4e79');
+select id as etq from public.etiquetas where nome='Licitação' \gset
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documento_etiquetas (orgao_id,documento_id,etiqueta_id) values (:'P',:'doc_pj',:'etq');
+select 'busca por termo, etiqueta e setor participante (esperado 1 1 1): '
+  || (select count(*) from public.buscar_documentos(:'P', p_termo => 'limpeza'))
+  || ' ' || (select count(*) from public.buscar_documentos(:'P', p_etiqueta => :'etq'))
+  || ' ' || (select count(*) from public.buscar_documentos(:'P', p_setor => :'s_rh', p_termo => 'contrato'));
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'C não encontra docs da pref (esperado 0): ' || count(*) from public.buscar_documentos(:'P', p_termo => 'limpeza');
+reset role;

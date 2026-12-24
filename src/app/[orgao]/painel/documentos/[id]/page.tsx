@@ -2,15 +2,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Campo, CampoSelecao, CampoTexto, Formulario } from "@/components/Formulario";
+import { EditorTexto } from "@/components/EditorTexto";
+import { TextoRico } from "@/components/TextoRico";
+import { mascararDocumentos } from "@/lib/dados-pessoais";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import {
   arvoreSetores, formatarData, formatarDataHora, formatarTamanho, identificacao, rotuloNatureza, rotuloNivel,
   rotuloPrazo, situacaoDocumento, situacaoPrazo, type NivelAcesso,
 } from "@/lib/protocolo";
-import { carregarConfiguracao, carregarLotacao, carregarPessoas } from "@/lib/protocolo-dados";
+import { carregarAssuntos, carregarConfiguracao, carregarEtiquetas, carregarLotacao, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import {
-  concederAcesso, darCiencia, enviarAnexo, excluirDocumento, removerAnexo, revogarAcesso, salvarDocumento, tramitarDocumento,
+  alterarPrazo, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, darCiencia, enviarAnexo, excluirDocumento,
+  removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
 
 export const metadata: Metadata = { title: "Documento" };
@@ -23,19 +27,27 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   // Registra a leitura antes de ler (a própria abertura já conta).
   await supabase.rpc("registrar_leitura", { p_documento: id });
 
-  const [{ data: doc }, { data: historico }, { data: anexos }, { data: destinosCirc }, { data: acessos }, { data: leituras }, config, equipe, lotacao] =
+  const [{ data: doc }, { data: historico }, { data: anexos }, { data: destinosCirc }, { data: acessos }, { data: leituras }, config, equipe, lotacao,
+    { data: prazos }, { data: etiquetasDoc }, etiquetas, assuntos, permissoes] =
     await Promise.all([
       supabase.from("documentos").select("*").eq("id", id).eq("orgao_id", orgao.id).maybeSingle(),
       supabase.from("tramitacoes")
-        .select("id, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em")
+        .select("id, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em, setor_usuario_nome")
         .eq("documento_id", id).order("id"),
-      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em").eq("documento_id", id).order("criado_em"),
+      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id").eq("documento_id", id).order("criado_em"),
       supabase.from("documento_destinos").select("id, setor_id, ciente_em, ciente_por").eq("documento_id", id),
       supabase.from("documento_acessos").select("usuario_id, criado_em").eq("documento_id", id),
       supabase.from("leituras").select("usuario_id, primeira_em, ultima_em").eq("documento_id", id).order("primeira_em"),
       carregarConfiguracao(orgao.id),
       carregarPessoas(orgao.id),
       carregarLotacao(orgao.id, usuario.id),
+      supabase.from("documento_prazos")
+        .select("id, descricao, vence_em, setor_id, responsavel_id, justificativa, concluido_em, concluido_por, criado_por, criado_em")
+        .eq("documento_id", id).order("vence_em"),
+      supabase.from("documento_etiquetas").select("etiqueta_id").eq("documento_id", id),
+      carregarEtiquetas(orgao.id),
+      carregarAssuntos(orgao.id),
+      carregarPermissoes(orgao.id, usuario.id, papel),
     ]);
   if (!doc) notFound();
 
@@ -50,13 +62,21 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ...(destinosCirc ?? []).map((d) => d.ciente_por),
     ...(acessos ?? []).map((a) => a.usuario_id),
     ...(leituras ?? []).map((l) => l.usuario_id),
+    ...(prazos ?? []).flatMap((p) => [p.responsavel_id, p.concluido_por, p.criado_por]),
   ].filter(Boolean))] as string[];
   const { data: pessoas } = ids.length
     ? await supabase.from("usuarios").select("id, nome, email").in("id", ids)
     : { data: [] };
   const nomes = new Map((pessoas ?? []).map((p) => [p.id, p.nome || p.email]));
 
-  const podeEditar = papel !== "consulta";
+  const podeEditar = papel !== "consulta" && papel !== "auditor";
+  const completo = permissoes.verDadosPessoais;
+  const mascarar = (t: string | null) => mascararDocumentos(t, completo);
+  const anexosSoltos = (anexos ?? []).filter((a) => !a.tramitacao_id);
+  const anexosDespacho = new Map<number, typeof anexosSoltos>();
+  for (const a of anexos ?? []) if (a.tramitacao_id) anexosDespacho.set(a.tramitacao_id, [...(anexosDespacho.get(a.tramitacao_id) ?? []), a]);
+  const minhasEtiquetas = new Set((etiquetasDoc ?? []).map((e) => e.etiqueta_id as string));
+  const assuntoAtual = assuntos.find((a) => a.id === doc.assunto_id);
   const podePublicar = papel === "superadmin" || papel === "administrador" || papel === "gestor";
   const emTramitacao = !doc.publicado_em && !doc.arquivado_em;
   const destinos = etapasFluxo.filter((e) =>
@@ -70,7 +90,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   const siglaSetor = new Map(config.setores.map((s) => [s.id, s.sigla]));
   const opcoesPessoa = equipe.map((p) => ({
     valor: p.usuario_id,
-    rotulo: `${p.nome}${p.setor_id ? ` · ${siglaSetor.get(p.setor_id) ?? ""}` : ""}${p.cargo ? ` · ${p.cargo}` : ""}`,
+    rotulo: `${p.nome}${p.setor_id ? ` · ${siglaSetor.get(p.setor_id) ?? ""}` : ""}${p.cargo ? ` · ${p.cargo}` : ""}${p.afastado_ate ? ` · afastado até ${formatarData(`${p.afastado_ate}T12:00:00-03:00`)}` : ""}`,
   }));
   const autorizados = new Set((acessos ?? []).map((a) => a.usuario_id as string));
   const ocultos = (
@@ -101,7 +121,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             {doc.prazo ? `${formatarData(`${doc.prazo}T12:00:00-03:00`)} · ${rotuloPrazo[prazo!]}` : "Sem prazo"}
           </dd>
         </div>
-        {doc.destinatario && <div><dt className="text-sm text-texto-suave">Destinatário externo</dt><dd>{doc.destinatario}</dd></div>}
+        {doc.destinatario && <div><dt className="text-sm text-texto-suave">Destinatário externo</dt><dd>{mascarar(doc.destinatario)}</dd></div>}
+        {assuntoAtual && <div><dt className="text-sm text-texto-suave">Classificação do assunto</dt><dd>{assuntoAtual.nome}</dd></div>}
         <div><dt className="text-sm text-texto-suave">Protocolado em</dt><dd>{formatarDataHora(doc.criado_em)}{doc.criado_por ? ` por ${nomes.get(doc.criado_por) ?? "—"}` : ""}</dd></div>
         <div>
           <dt className="text-sm text-texto-suave">Publicação</dt>
@@ -123,7 +144,11 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             {(tipo.destinatario_externo || doc.destinatario) && (
               <Campo id="destinatario" rotulo="Destinatário externo" defaultValue={doc.destinatario ?? ""} />
             )}
-            <Campo id="interessado" rotulo="Autor ou interessado" defaultValue={doc.interessado ?? ""} />
+            <Campo id="interessado" rotulo="Autor ou interessado" defaultValue={completo ? doc.interessado ?? "" : mascarar(doc.interessado)}
+              readOnly={!completo && mascarar(doc.interessado) !== (doc.interessado ?? "")}
+              ajuda={!completo && mascarar(doc.interessado) !== (doc.interessado ?? "") ? "CPF/CNPJ mascarado: seu perfil não vê dados pessoais completos." : undefined} />
+            <CampoSelecao id="assunto_id" rotulo="Classificação do assunto" vazio="Sem classificação" defaultValue={doc.assunto_id ?? ""}
+              opcoes={assuntos.filter((a) => a.ativo || a.id === doc.assunto_id).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
             <div className="grid gap-4 sm:grid-cols-3">
               <Campo id="prazo" rotulo="Prazo" type="date" defaultValue={doc.prazo ?? ""} />
               <CampoSelecao id="prioridade" rotulo="Prioridade" defaultValue={doc.prioridade}
@@ -131,13 +156,22 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
               <CampoSelecao id="nivel_acesso" rotulo="Nível de acesso" defaultValue={nivel}
                 opcoes={Object.entries(rotuloNivel).map(([valor, rotulo]) => ({ valor, rotulo }))} />
             </div>
-            <CampoTexto id="texto" rotulo="Texto" rows={14} defaultValue={doc.texto ?? ""} />
+            {completo || mascarar(doc.texto) === (doc.texto ?? "") ? (
+              <EditorTexto nome="texto" rotulo="Texto" valorInicial={doc.texto ?? ""} />
+            ) : (
+              <>
+                <input type="hidden" name="texto" value={doc.texto ?? ""} />
+                <p className="font-semibold">Texto</p>
+                <p className="text-sm text-texto-suave">O texto tem CPF/CNPJ e seu perfil não vê dados pessoais completos, por isso não pode editá-lo.</p>
+                <TextoRico texto={mascarar(doc.texto)} className="rounded border border-borda p-4" />
+              </>
+            )}
           </Formulario>
         ) : (
           <div className="mt-3 max-w-3xl space-y-3">
             <p><strong>Assunto:</strong> {doc.assunto}</p>
-            {doc.interessado && <p><strong>Autor ou interessado:</strong> {doc.interessado}</p>}
-            {doc.texto && <div className="whitespace-pre-line rounded border border-borda p-4">{doc.texto}</div>}
+            {doc.interessado && <p><strong>Autor ou interessado:</strong> {mascarar(doc.interessado)}</p>}
+            {doc.texto && <TextoRico texto={mascarar(doc.texto)} className="rounded border border-borda p-4" />}
             {!emTramitacao && <p className="text-texto-suave">Documento concluído ou arquivado: o conteúdo não pode mais ser alterado.</p>}
           </div>
         )}
@@ -145,9 +179,9 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
 
       <section aria-labelledby="titulo-anexos" className="mt-8">
         <h2 id="titulo-anexos" className="text-xl font-semibold">Anexos</h2>
-        {anexos?.length ? (
+        {anexosSoltos.length ? (
           <ul className="mt-3 space-y-2">
-            {anexos.map((a) => (
+            {anexosSoltos.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center gap-3">
                 <a href={`/${slug}/anexos/${a.id}`}>{a.nome_arquivo}</a>
                 <span className="text-sm text-texto-suave">{formatarTamanho(a.tamanho)}</span>
@@ -178,9 +212,126 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         {podeEditar && emTramitacao && (
           <Formulario acao={enviarAnexo} botao="Anexar" className="mt-4 max-w-xl space-y-3">
             {ocultos}
-            <Campo id="arquivo" rotulo="Arquivo" type="file" ajuda="PDF, imagem ou documento de até 4 MB." required
+            <Campo id="arquivo" rotulo="Arquivos" type="file" multiple ajuda="Um ou mais arquivos (PDF, imagem ou documento), até 4 MB cada." required
               accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" />
           </Formulario>
+        )}
+      </section>
+
+      <section aria-labelledby="titulo-etiquetas" className="mt-8">
+        <h2 id="titulo-etiquetas" className="text-xl font-semibold">Etiquetas</h2>
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {etiquetas.filter((e) => minhasEtiquetas.has(e.id)).map((e) => (
+            <li key={e.id} className="flex items-center gap-2 rounded-full border-2 px-3 py-0.5 text-sm font-semibold" style={{ borderColor: e.cor }}>
+              <span aria-hidden className="h-3 w-3 rounded-full" style={{ background: e.cor }} />
+              {e.nome}
+              {podeEditar && (
+                <Formulario acao={retirarEtiqueta} botao={<>×<span className="sr-only"> Retirar etiqueta {e.nome}</span></>}
+                  classeBotao="font-bold text-erro" className="flex items-center">
+                  {ocultos}
+                  <input type="hidden" name="etiqueta_id" value={e.id} />
+                </Formulario>
+              )}
+            </li>
+          ))}
+          {minhasEtiquetas.size === 0 && <li className="text-texto-suave">Sem etiquetas.</li>}
+        </ul>
+        {podeEditar && etiquetas.some((e) => !minhasEtiquetas.has(e.id)) && (
+          <Formulario acao={aplicarEtiqueta} botao="Aplicar" className="mt-3 flex max-w-xl flex-wrap items-end gap-3">
+            {ocultos}
+            <div className="min-w-64 flex-1">
+              <CampoSelecao id="etiqueta_id" rotulo="Aplicar etiqueta" vazio="Escolha" required
+                opcoes={etiquetas.filter((e) => !minhasEtiquetas.has(e.id)).map((e) => ({ valor: e.id, rotulo: e.nome }))} />
+            </div>
+          </Formulario>
+        )}
+      </section>
+
+      <section aria-labelledby="titulo-prazos" className="mt-8">
+        <h2 id="titulo-prazos" className="text-xl font-semibold">Prazos e atividades</h2>
+        {(prazos ?? []).length ? (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <caption className="sr-only">Prazos e atividades do documento {titulo}</caption>
+              <thead>
+                <tr className="border-b border-borda">
+                  <th scope="col" className="py-2 pr-3">Atividade</th>
+                  <th scope="col" className="pr-3">Vencimento</th>
+                  <th scope="col" className="pr-3">Responsável</th>
+                  <th scope="col" className="pr-3">Situação</th>
+                  <th scope="col"><span className="sr-only">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {prazos!.map((p) => {
+                  const sit = p.concluido_em ? null : situacaoPrazo(p.vence_em);
+                  const setorP = config.setores.find((x) => x.id === p.setor_id);
+                  return (
+                    <tr key={p.id} className="border-b border-borda align-top">
+                      <td className="py-2 pr-3">
+                        {p.descricao}
+                        <span className="block text-texto-suave">incluído por {p.criado_por ? nomes.get(p.criado_por) ?? "—" : "—"} em {formatarDataHora(p.criado_em)}</span>
+                        {p.justificativa && <span className="block text-texto-suave">Última alteração: {p.justificativa}</span>}
+                      </td>
+                      <td className={`pr-3 whitespace-nowrap ${sit === "vencido" ? "font-semibold text-erro" : ""}`}>
+                        {formatarData(`${p.vence_em}T12:00:00-03:00`)}{sit ? ` · ${rotuloPrazo[sit]}` : ""}
+                      </td>
+                      <td className="pr-3">
+                        {p.responsavel_id ? nomes.get(p.responsavel_id) ?? "—" : "—"}
+                        {setorP && <span className="block text-texto-suave">{setorP.sigla}</span>}
+                      </td>
+                      <td className="pr-3">
+                        {p.concluido_em ? `Realizado em ${formatarDataHora(p.concluido_em)} por ${p.concluido_por ? nomes.get(p.concluido_por) ?? "—" : "—"}` : "Pendente"}
+                      </td>
+                      <td>
+                        {podeEditar && (
+                          <div className="space-y-2">
+                            <Formulario acao={concluirPrazo} classeBotao="underline" className="flex items-center"
+                              botao={<>{p.concluido_em ? "Reabrir" : "Marcar como realizado"}<span className="sr-only">: {p.descricao}</span></>}>
+                              <input type="hidden" name="orgao" value={slug} />
+                              <input type="hidden" name="prazo" value={p.id} />
+                              {p.concluido_em && <input type="hidden" name="reabrir" value="1" />}
+                            </Formulario>
+                            {!p.concluido_em && (
+                              <details>
+                                <summary className="cursor-pointer underline">Alterar data<span className="sr-only">: {p.descricao}</span></summary>
+                                <Formulario acao={alterarPrazo} botao="Salvar nova data" className="mt-2 space-y-2">
+                                  <input type="hidden" name="orgao" value={slug} />
+                                  <input type="hidden" name="prazo" value={p.id} />
+                                  <Campo id={`vence-${p.id}`} name="vence_em" rotulo="Nova data" type="date" defaultValue={p.vence_em} required />
+                                  <Campo id={`just-${p.id}`} name="justificativa" rotulo="Justificativa" required minLength={3} />
+                                </Formulario>
+                              </details>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="mt-2 text-texto-suave">Nenhum prazo ou atividade além do prazo principal.</p>}
+        {podeEditar && (
+          <details className="mt-3 max-w-3xl rounded border border-borda p-4">
+            <summary className="cursor-pointer font-semibold">Incluir prazo ou atividade</summary>
+            <Formulario acao={criarPrazo} botao="Incluir" className="mt-3 space-y-3">
+              {ocultos}
+              <Campo id="descricao" rotulo="Atividade" required maxLength={300} />
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Campo id="prazo-ativ" name="prazo" rotulo="Vencimento" type="date" />
+                <Campo id="prazo-dias-ativ" name="prazo_dias" rotulo="ou em quantos dias" type="number" min={1} max={365} />
+                <CampoSelecao id="prazo-contagem-ativ" name="prazo_contagem" rotulo="Contagem" defaultValue="uteis"
+                  opcoes={[{ valor: "uteis", rotulo: "Dias úteis" }, { valor: "corridos", rotulo: "Dias corridos" }]} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <CampoSelecao id="responsavel-ativ" name="responsavel_id" rotulo="Responsável" vazio="Sem responsável" opcoes={opcoesPessoa} />
+                <CampoSelecao id="setor-ativ" name="setor_id" rotulo="Setor" vazio="Sem setor"
+                  opcoes={setoresArvore.map((x) => ({ valor: x.id, rotulo: `${"— ".repeat(x.nivel)}${x.nome} (${x.sigla})` }))} />
+              </div>
+            </Formulario>
+          </details>
         )}
       </section>
 
@@ -205,6 +356,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
               <Campo id="prazo" rotulo="Prazo para esta etapa" type="date" />
             </div>
             <CampoTexto id="despacho" rotulo="Despacho" rows={3} ajuda="Fica no histórico interno. Não aparece na consulta pública." />
+            <Campo id="arquivo-despacho" name="arquivo" rotulo="Anexos do despacho (opcional)" type="file" multiple
+              accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" ajuda="Ficam ligados a esta movimentação no histórico. Até 4 MB cada." />
           </Formulario>
         </section>
       )}
@@ -293,7 +446,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
                 <th scope="col" className="pr-3">Etapa</th>
                 <th scope="col" className="pr-3">Setor e responsável</th>
                 <th scope="col" className="pr-3">Despacho</th>
-                <th scope="col">Responsável</th>
+                <th scope="col">Quem movimentou</th>
               </tr>
             </thead>
             <tbody>
@@ -306,8 +459,16 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
                     {h.usuario_destino_nome && <span className="block">{h.usuario_destino_nome}</span>}
                     {h.prazo && <span className="block text-texto-suave">prazo {formatarData(`${h.prazo}T12:00:00-03:00`)}</span>}
                   </td>
-                  <td className="pr-3 whitespace-pre-line">{h.despacho ?? "—"}</td>
-                  <td>{h.usuario_id ? nomes.get(h.usuario_id) ?? "—" : "Sistema"}</td>
+                  <td className="pr-3 whitespace-pre-line">
+                    {h.despacho ?? "—"}
+                    {(anexosDespacho.get(h.id) ?? []).map((a) => (
+                      <a key={a.id} href={`/${slug}/anexos/${a.id}`} className="block">📎 {a.nome_arquivo}</a>
+                    ))}
+                  </td>
+                  <td>
+                    {h.usuario_id ? nomes.get(h.usuario_id) ?? "—" : "Sistema"}
+                    {h.setor_usuario_nome && <span className="block text-texto-suave">{h.setor_usuario_nome}</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>

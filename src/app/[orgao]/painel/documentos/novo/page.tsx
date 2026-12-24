@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
-import { Campo, CampoSelecao, CampoTexto, Formulario } from "@/components/Formulario";
+import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
+import { EditorTexto } from "@/components/EditorTexto";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores, formatarDataExtenso, preencherModelo, rotuloCategoria, rotuloNivel } from "@/lib/protocolo";
 import { carregarConfiguracao, carregarLotacao, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import { criarDocumento } from "../actions";
+import { AutoSalvar } from "./AutoSalvar";
 
 export const metadata: Metadata = { title: "Novo documento" };
 
@@ -19,10 +21,31 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
     carregarLotacao(orgao.id, usuario.id),
   ]);
 
-  const ativos = config.tipos.filter((t) => t.ativo);
-  const tipo = ativos.find((t) => t.id === ler("tipo")) ?? null;
-
   const supabase = await createClient();
+
+  // Retomar rascunho (?rascunho=id): assume a edição, se ninguém estiver editando.
+  type Rascunho = { id: string; tipo_id: string | null; versao: number; compartilhado: boolean; dados: Record<string, string | string[]> };
+  let rascunho: Rascunho | null = null;
+  let bloqueadoPor: string | null = null;
+  if (ler("rascunho")) {
+    const { data } = await supabase.from("rascunhos").select("id, tipo_id, versao, compartilhado, dados")
+      .eq("id", ler("rascunho")).eq("orgao_id", orgao.id).maybeSingle();
+    if (data) {
+      rascunho = data as Rascunho;
+      const { data: trava } = await supabase.rpc("travar_rascunho", { p_id: rascunho.id });
+      const t = trava as { livre: boolean; editando_por?: string; versao?: number } | null;
+      if (t && !t.livre) bloqueadoPor = t.editando_por ?? "outra pessoa";
+    }
+  }
+  const r = (k: string) => {
+    const v = rascunho?.dados?.[k];
+    return typeof v === "string" ? v : undefined;
+  };
+
+  const ativos = config.tipos.filter((t) => t.ativo);
+  const tipo = ativos.find((t) => t.id === (ler("tipo") || rascunho?.tipo_id)) ?? null;
+  const { data: assuntos } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id")
+    .eq("orgao_id", orgao.id).eq("ativo", true).order("nome");
   const { data: modelos } = tipo
     ? await supabase
         .from("modelos_documento")
@@ -68,23 +91,31 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
           defaultValue={tipo?.id ?? ""} required />
         <CampoSelecao id="modelo" rotulo="Modelo de texto (opcional)" vazio={tipo ? "Sem modelo" : "Escolha o tipo antes"}
           defaultValue={modelo?.id ?? ""} opcoes={(modelos ?? []).map((m) => ({ valor: m.id, rotulo: m.nome }))} />
+        {rascunho && <input type="hidden" name="rascunho" value={rascunho.id} />}
         <button type="submit" className="rounded border border-borda px-4 py-2 font-semibold">Continuar</button>
       </form>
 
       {tipo && (
         <Formulario acao={criarDocumento} botao={tipo.destinos_multiplos ? "Criar e enviar circular" : "Protocolar"}
-          className="mt-6 max-w-3xl space-y-4">
+          className="mt-6 max-w-4xl space-y-4">
           <input type="hidden" name="orgao" value={slug} />
           <input type="hidden" name="tipo_id" value={tipo.id} />
           <h2 className="text-xl font-semibold">2. {tipo.nome}</h2>
-          <Campo id="assunto" rotulo="Assunto" required maxLength={500}
-            defaultValue={modelo?.assunto ?? ""} key={`a-${modelo?.id}`} />
+          <AutoSalvar slug={slug} tipoId={tipo.id} rascunhoInicial={rascunho?.id} versaoInicial={rascunho?.versao}
+            compartilhadoInicial={rascunho?.compartilhado} bloqueadoPor={bloqueadoPor} />
+          <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+            <Campo id="assunto" rotulo="Assunto" required maxLength={500}
+              defaultValue={r("assunto") ?? modelo?.assunto ?? ""} key={`a-${modelo?.id}`} />
+            <CampoSelecao id="assunto_id" rotulo="Classificação do assunto" vazio="Sem classificação"
+              defaultValue={r("assunto_id") ?? ""}
+              opcoes={(assuntos ?? []).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
+          </div>
 
           {tipo.destinatario_externo && (
-            <Campo id="destinatario" rotulo="Destinatário externo"
+            <Campo id="destinatario" rotulo="Destinatário externo" defaultValue={r("destinatario")}
               ajuda="Nome, cargo e órgão ou empresa. Ex.: Sr. João Silva, Diretor da Escola Estadual X." />
           )}
-          <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." />
+          <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." defaultValue={r("interessado")} />
 
           {tipo.destinos_multiplos ? (
             <fieldset className="rounded border border-borda p-4">
@@ -93,7 +124,8 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
               <div className="mt-2 grid gap-1 sm:grid-cols-2">
                 {setoresAtivos.map((s) => (
                   <label key={s.id} className="flex items-center gap-2" style={{ paddingLeft: `${s.nivel}rem` }}>
-                    <input type="checkbox" name="destinos" value={s.id} /> {s.nome} ({s.sigla})
+                    <input type="checkbox" name="destinos" value={s.id}
+                      defaultChecked={Array.isArray(rascunho?.dados?.destinos) && rascunho!.dados.destinos.includes(s.id)} /> {s.nome} ({s.sigla})
                   </label>
                 ))}
               </div>
@@ -101,25 +133,35 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               <CampoSelecao id="setor_destino" rotulo="Enviar para o setor" vazio="Não enviar agora (fica comigo)"
-                opcoes={opcoesSetor} />
+                opcoes={opcoesSetor} defaultValue={r("setor_destino")} />
               <CampoSelecao id="usuario_destino" rotulo="Responsável (opcional)" vazio="Qualquer pessoa do setor"
-                opcoes={opcoesPessoa} />
+                opcoes={opcoesPessoa} defaultValue={r("usuario_destino")} />
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Campo id="prazo" rotulo="Prazo para resposta" type="date" />
-            <CampoSelecao id="prioridade" rotulo="Prioridade" defaultValue="normal"
+          <fieldset className="rounded border border-borda p-4">
+            <legend className="px-1 font-semibold">Prazo para resposta</legend>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Campo id="prazo" rotulo="Data" type="date" defaultValue={r("prazo")} />
+              <Campo id="prazo_dias" rotulo="ou em quantos dias" type="number" min={1} max={365} defaultValue={r("prazo_dias")}
+                ajuda="Calculado pelo calendário do órgão." />
+              <CampoSelecao id="prazo_contagem" rotulo="Contagem" defaultValue={r("prazo_contagem") ?? "uteis"}
+                opcoes={[{ valor: "uteis", rotulo: "Dias úteis" }, { valor: "corridos", rotulo: "Dias corridos" }]} />
+            </div>
+          </fieldset>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <CampoSelecao id="prioridade" rotulo="Prioridade" defaultValue={r("prioridade") ?? "normal"}
               opcoes={[{ valor: "normal", rotulo: "Normal" }, { valor: "urgente", rotulo: "Urgente" }]} />
-            <CampoSelecao id="nivel_acesso" rotulo="Nível de acesso" defaultValue={tipo.publico ? "publico" : "restrito"}
+            <CampoSelecao id="nivel_acesso" rotulo="Nível de acesso" defaultValue={r("nivel_acesso") ?? (tipo.publico ? "publico" : "restrito")}
               opcoes={Object.entries(rotuloNivel).map(([valor, rotulo]) => ({ valor, rotulo }))} />
           </div>
           <p className="text-sm text-texto-suave">
             Sigiloso: só você, o responsável atual e as pessoas autorizadas veem o documento. Nem o administrador vê sem autorização.
           </p>
 
-          <CampoTexto id="texto" rotulo="Texto" rows={16} key={`t-${modelo?.id}`}
-            defaultValue={modelo ? preencherModelo(modelo.texto, valores) : ""} />
+          <EditorTexto nome="texto" rotulo="Texto" key={`t-${modelo?.id}-${rascunho?.id}`}
+            ajuda="Use a barra para formatar. O corretor ortográfico do navegador sublinha palavras com erro."
+            valorInicial={r("texto") ?? (modelo ? preencherModelo(modelo.texto, valores) : "")} />
         </Formulario>
       )}
     </>

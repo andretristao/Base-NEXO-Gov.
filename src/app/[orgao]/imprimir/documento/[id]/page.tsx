@@ -6,6 +6,9 @@ import { formatarDataExtenso, formatarDataHora, identificacao } from "@/lib/prot
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import { formatarCnpj } from "@/lib/tipos";
+import { TextoRico } from "@/components/TextoRico";
+import { mascararDocumentos } from "@/lib/dados-pessoais";
+import { carregarPermissoes } from "@/lib/protocolo-dados";
 import { BotaoImprimir } from "./BotaoImprimir";
 
 export const metadata: Metadata = { title: "Imprimir documento" };
@@ -14,7 +17,8 @@ export const metadata: Metadata = { title: "Imprimir documento" };
 // identificação, destinatário, texto e autoria, sem o menu do painel.
 export default async function ImprimirDocumento({ params }: PageProps<"/[orgao]/imprimir/documento/[id]">) {
   const { orgao: slug, id } = await params;
-  const { orgao } = await exigirAcessoOrgao(slug);
+  const { orgao, usuario, papel } = await exigirAcessoOrgao(slug);
+  const verCompleto = (await carregarPermissoes(orgao.id, usuario.id, papel)).verDadosPessoais;
   const supabase = await createClient();
   const [{ data: doc }, config] = await Promise.all([
     supabase.from("documentos").select("*").eq("id", id).eq("orgao_id", orgao.id).maybeSingle(),
@@ -64,16 +68,16 @@ export default async function ImprimirDocumento({ params }: PageProps<"/[orgao]/
         <p className="mt-1">{orgao.municipio}/{orgao.uf}, {formatarDataExtenso(doc.criado_em)}.</p>
 
         <dl className="mt-6 space-y-1">
-          {doc.destinatario && <div><dt className="inline font-semibold">Ao: </dt><dd className="inline">{doc.destinatario}</dd></div>}
+          {doc.destinatario && <div><dt className="inline font-semibold">Ao: </dt><dd className="inline">{mascararDocumentos(doc.destinatario, verCompleto)}</dd></div>}
           {paraSetores && <div><dt className="inline font-semibold">Para: </dt><dd className="inline">{paraSetores}</dd></div>}
           {!doc.destinatario && !paraSetores && setor && setor.id !== setorAutor?.id && (
             <div><dt className="inline font-semibold">Para: </dt><dd className="inline">{setor.nome}</dd></div>
           )}
           <div><dt className="inline font-semibold">Assunto: </dt><dd className="inline">{doc.assunto}</dd></div>
-          {doc.interessado && <div><dt className="inline font-semibold">Interessado: </dt><dd className="inline">{doc.interessado}</dd></div>}
+          {doc.interessado && <div><dt className="inline font-semibold">Interessado: </dt><dd className="inline">{mascararDocumentos(doc.interessado, verCompleto)}</dd></div>}
         </dl>
 
-        <div className="mt-8 whitespace-pre-line leading-relaxed">{doc.texto}</div>
+        <TextoRico texto={mascararDocumentos(doc.texto, verCompleto)} className="mt-8 leading-relaxed" />
 
         {autor && (
           <p className="mt-12 text-center">

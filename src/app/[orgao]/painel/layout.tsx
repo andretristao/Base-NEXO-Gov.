@@ -19,10 +19,18 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
         { href: base, rotulo: "Resumo", icone: "inicio" },
         { href: `${base}/documentos`, rotulo: "Documentos", icone: "documento" },
         { href: `${base}/documentos/quadro`, rotulo: "Quadro de tramitação", icone: "quadro" },
+        { href: `${base}/busca`, rotulo: "Busca avançada", icone: "busca" },
+        { href: `${base}/prazos`, rotulo: "Prazos e calendário", icone: "relogio" },
+        ...(papel !== "consulta" && papel !== "auditor"
+          ? [{ href: `${base}/rascunhos`, rotulo: "Rascunhos", icone: "documento" } as const]
+          : []),
         ...(camara ? [{ href: `${base}/sessoes`, rotulo: "Sessões", icone: "sessao" } as const] : []),
         { href: `${base}/organograma`, rotulo: "Organograma e ramais", icone: "usuarios" },
         ...(podeAdministrar(papel) || papel === "gestor"
-          ? [{ href: `${base}/modelos`, rotulo: "Modelos de documento", icone: "documento" } as const]
+          ? [
+              { href: `${base}/modelos`, rotulo: "Modelos de documento", icone: "documento" } as const,
+              { href: `${base}/etiquetas`, rotulo: "Etiquetas", icone: "estrela" } as const,
+            ]
           : []),
       ],
     },
@@ -44,10 +52,13 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
             { href: `${base}/auditoria`, rotulo: "Auditoria", icone: "auditoria" },
           ] satisfies ItemMenu[],
         }]
-      : []),
+      : papel === "auditor"
+        ? [{ titulo: "Auditoria institucional", itens: [{ href: `${base}/auditoria`, rotulo: "Trilha de auditoria", icone: "auditoria" }] satisfies ItemMenu[] }]
+        : []),
     {
       titulo: "Conta",
       itens: [
+        { href: "/conta/preferencias", rotulo: "Preferências", icone: "usuarios" },
         { href: "/conta/seguranca", rotulo: "Segurança e 2FA", icone: "cadeado" },
         { href: "/painel", rotulo: "Trocar de órgão", icone: "movimento" },
       ],
@@ -56,7 +67,7 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
 
   const atalhos: ItemMenu[] = [
     ...grupos.flatMap((g) => g.itens),
-    ...(papel !== "consulta"
+    ...(papel !== "consulta" && papel !== "auditor"
       ? [
           { href: `${base}/documentos/novo`, rotulo: "Novo documento", icone: "mais" } as const,
           { href: `${base}/conteudo/noticias/nova`, rotulo: "Nova notícia", icone: "mais" } as const,

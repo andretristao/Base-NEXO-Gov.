@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { TextoRico } from "@/components/TextoRico";
+import { mascararDocumentos } from "@/lib/dados-pessoais";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { exigirOrgao } from "@/lib/dal";
@@ -37,7 +39,7 @@ export default async function DocumentoPublico({ params }: PageProps<"/[orgao]/d
       <p className="mt-2 text-lg">{doc.assunto}</p>
       <dl className="mt-4 grid gap-3 rounded border border-borda p-4 sm:grid-cols-4">
         <div><dt className="text-sm text-texto-suave">Protocolo</dt><dd>{doc.protocolo}</dd></div>
-        <div><dt className="text-sm text-texto-suave">Autor</dt><dd>{doc.interessado ?? "—"}</dd></div>
+        <div><dt className="text-sm text-texto-suave">Autor</dt><dd>{mascararDocumentos(doc.interessado) || "—"}</dd></div>
         <div><dt className="text-sm text-texto-suave">Apresentado em</dt><dd>{formatarData(doc.criado_em)}</dd></div>
         <div>
           <dt className="text-sm text-texto-suave">Publicado em</dt>
@@ -48,7 +50,7 @@ export default async function DocumentoPublico({ params }: PageProps<"/[orgao]/d
       {doc.texto && (
         <section aria-labelledby="titulo-texto" className="mt-8">
           <h2 id="titulo-texto" className="text-xl font-semibold">Texto</h2>
-          <div className="mt-3 max-w-3xl whitespace-pre-line">{doc.texto}</div>
+          <TextoRico texto={mascararDocumentos(doc.texto)} className="mt-3 max-w-3xl" />
         </section>
       )}
 

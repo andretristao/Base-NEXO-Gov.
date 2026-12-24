@@ -155,3 +155,22 @@ html.alto-contraste .faixa-orgao {
 dialog::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
+
+/* Texto dos documentos (editor e leitura). */
+.conteudo-rico p { margin: 0 0 0.75em; }
+.conteudo-rico h1, .conteudo-rico h2, .conteudo-rico h3 { font-weight: 700; margin: 1em 0 0.5em; }
+.conteudo-rico h1 { font-size: 1.5em; }
+.conteudo-rico h2 { font-size: 1.25em; }
+.conteudo-rico h3 { font-size: 1.1em; }
+.conteudo-rico ul { list-style: disc; padding-left: 1.5em; margin-bottom: 0.75em; }
+.conteudo-rico ol { list-style: decimal; padding-left: 1.5em; margin-bottom: 0.75em; }
+.conteudo-rico blockquote { border-left: 4px solid var(--borda); padding-left: 1em; color: var(--texto-suave); }
+.conteudo-rico table { border-collapse: collapse; width: 100%; margin: 0.75em 0; }
+.conteudo-rico td, .conteudo-rico th { border: 1px solid var(--borda); padding: 0.25em 0.5em; vertical-align: top; min-width: 3em; }
+.conteudo-rico th { background: var(--fundo-suave); font-weight: 700; }
+.conteudo-rico img { max-width: 100%; height: auto; }
+.conteudo-rico .selectedCell { background: color-mix(in srgb, var(--primaria) 15%, transparent); }
+.editor-rico .tiptap { min-height: 16rem; outline: none; padding: 0.75rem; }
+.editor-rico .tiptap:focus-visible { outline: 3px solid var(--foco); outline-offset: -3px; }
+.editor-rico.tela-cheia { position: fixed; inset: 0; z-index: 60; background: var(--fundo); overflow: auto; padding: 1rem; }
+.editor-rico.tela-cheia .tiptap { min-height: calc(100vh - 8rem); }

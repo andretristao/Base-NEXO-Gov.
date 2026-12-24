@@ -26,6 +26,21 @@ function lerData(dados: FormData, campo: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : null;
 }
 
+type Cliente = Awaited<ReturnType<typeof createClient>>;
+
+// Prazo por data ou por quantidade de dias (úteis ou corridos) pelo calendário do órgão.
+async function lerPrazo(supabase: Cliente, orgaoId: string, dados: FormData) {
+  const data = lerData(dados, "prazo");
+  if (data) return data;
+  const dias = Number(texto(dados, "prazo_dias"));
+  if (!Number.isInteger(dias) || dias <= 0) return null;
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const { data: vencimento } = await supabase.rpc("calcular_prazo", {
+    p_orgao: orgaoId, p_inicio: hoje, p_dias: dias, p_uteis: texto(dados, "prazo_contagem") !== "corridos",
+  });
+  return (vencimento as string | null) ?? null;
+}
+
 export async function criarDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
   const slug = texto(dados, "orgao");
   const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
@@ -35,15 +50,16 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
   const setoresDestino = dados.getAll("destinos").map(String).filter(Boolean);
   const setorDestino = texto(dados, "setor_destino");
   const usuarioDestino = texto(dados, "usuario_destino");
-  const prazo = lerData(dados, "prazo");
-
   const supabase = await createClient();
+  const prazo = await lerPrazo(supabase, orgao.id, dados);
+
   const { data, error } = await supabase
     .from("documentos")
     .insert({
       orgao_id: orgao.id,
       tipo_id: tipo,
       assunto,
+      assunto_id: texto(dados, "assunto_id") || null,
       interessado: texto(dados, "interessado") || null,
       destinatario: texto(dados, "destinatario") || null,
       texto: texto(dados, "texto") || null,
@@ -88,8 +104,41 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
     }
   }
 
+  const rascunho = texto(dados, "rascunho_id");
+  if (rascunho) await supabase.from("rascunhos").delete().eq("id", rascunho).eq("orgao_id", orgao.id);
+
   revalidatePath(`/${slug}/painel`, "layout");
   redirect(`/${slug}/painel/documentos/${data.id}`);
+}
+
+export type ResultadoRascunho = { id?: string; versao?: number; conflito?: "versao" | "em_edicao"; editandoPor?: string; erro?: string };
+
+// Chamado pelo salvamento automático do formulário de novo documento.
+export async function salvarRascunho(
+  slug: string, id: string | null, versao: number | null, tipo: string, titulo: string,
+  dados: Record<string, unknown>, compartilhar: boolean,
+): Promise<ResultadoRascunho> {
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("salvar_rascunho", {
+    p_orgao: orgao.id, p_id: id, p_versao: versao, p_tipo: tipo || null, p_titulo: titulo.slice(0, 300),
+    p_dados: dados, p_compartilhado: compartilhar,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  const r = data as { id?: string; versao?: number; conflito?: "versao" | "em_edicao"; editando_por?: string };
+  return { id: r.id, versao: r.versao, conflito: r.conflito, editandoPor: r.editando_por };
+}
+
+export async function excluirRascunho(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error, count } = await supabase.from("rascunhos").delete({ count: "exact" })
+    .eq("id", texto(dados, "id")).eq("orgao_id", orgao.id);
+  if (error) return { erro: mensagemErro(error) };
+  if (!count) return { erro: "Só o autor exclui o rascunho." };
+  revalidatePath(`/${slug}/painel/rascunhos`);
+  return { ok: "Rascunho excluído." };
 }
 
 export async function salvarDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
@@ -109,6 +158,7 @@ export async function salvarDocumento(_: EstadoFormulario, dados: FormData): Pro
         destinatario: texto(dados, "destinatario") || null,
         texto: texto(dados, "texto") || null,
         prazo: lerData(dados, "prazo"),
+        assunto_id: texto(dados, "assunto_id") || null,
         prioridade: texto(dados, "prioridade") === "urgente" ? "urgente" : "normal",
         ...(lerNivel(dados) ? { nivel_acesso: lerNivel(dados) } : {}),
       },
@@ -130,7 +180,33 @@ export async function tramitarDocumento(_: EstadoFormulario, dados: FormData): P
   const etapa = texto(dados, "etapa_id");
   if (!etapa) return { erro: "Escolha a etapa de destino." };
 
+  const arquivos = lerArquivos(dados);
+  if (typeof arquivos === "string") return { erro: arquivos };
+
   const supabase = await createClient();
+  const { data: doc } = await supabase.from("documentos").select("orgao_id").eq("id", id).maybeSingle();
+  if (!doc) return { erro: "Documento não encontrado." };
+  // Anexos do despacho sobem antes da tramitação: depois dela o documento pode estar concluído.
+  const enviados: { caminho: string; nome: string; tipo: string; tamanho: number }[] = [];
+  for (const arquivo of arquivos) {
+    const caminho = `${doc.orgao_id}/${id}/${Date.now()}-${nomeSeguro(arquivo.name)}`;
+    const envio = await supabase.storage.from("protocolo").upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
+    if (envio.error) {
+      if (enviados.length) await supabase.storage.from("protocolo").remove(enviados.map((e) => e.caminho));
+      return { erro: `Não foi possível enviar ${arquivo.name}: ${envio.error.message}` };
+    }
+    enviados.push({ caminho, nome: arquivo.name, tipo: arquivo.type, tamanho: arquivo.size });
+  }
+  const { data: registros, error: erroAnexos } = enviados.length
+    ? await supabase.from("anexos").insert(enviados.map((e) => ({
+        orgao_id: doc.orgao_id, documento_id: id, nome_arquivo: e.nome, caminho: e.caminho, tipo_mime: e.tipo || null, tamanho: e.tamanho,
+      }))).select("id")
+    : { data: [], error: null };
+  if (erroAnexos) {
+    await supabase.storage.from("protocolo").remove(enviados.map((e) => e.caminho));
+    return { erro: mensagemErro(erroAnexos) };
+  }
+
   const { error } = await supabase.rpc("tramitar_documento", {
     p_documento: id,
     p_etapa: etapa,
@@ -139,47 +215,64 @@ export async function tramitarDocumento(_: EstadoFormulario, dados: FormData): P
     p_usuario: texto(dados, "usuario_id") || null,
     p_prazo: lerData(dados, "prazo"),
   });
-  if (error) return { erro: mensagemErro(error) };
+  if (error) {
+    if (registros?.length) {
+      await supabase.from("anexos").delete().in("id", registros.map((r) => r.id));
+      await supabase.storage.from("protocolo").remove(enviados.map((e) => e.caminho));
+    }
+    return { erro: mensagemErro(error) };
+  }
+  if (registros?.length) {
+    const { data: ultima } = await supabase.from("tramitacoes").select("id").eq("documento_id", id).order("id", { ascending: false }).limit(1).single();
+    if (ultima) await supabase.from("anexos").update({ tramitacao_id: ultima.id }).in("id", registros.map((r) => r.id));
+  }
 
   revalidatePath(`/${slug}`, "layout");
-  return { ok: "Documento tramitado." };
+  return { ok: registros?.length ? `Documento tramitado com ${registros.length} anexo(s).` : "Documento tramitado." };
+}
+
+function nomeSeguro(nome: string) {
+  return nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]+/g, "-").slice(-80);
+}
+
+// Vários arquivos num campo "arquivo" (até 4 MB cada).
+function lerArquivos(dados: FormData): File[] | string {
+  const arquivos = dados.getAll("arquivo").filter((a): a is File => a instanceof File && a.size > 0);
+  const grande = arquivos.find((a) => a.size > LIMITE_ANEXO);
+  if (grande) return `${grande.name} passa de 4 MB.`;
+  if (arquivos.length > 10) return "Envie no máximo 10 arquivos de cada vez.";
+  return arquivos;
 }
 
 export async function enviarAnexo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
   const slug = texto(dados, "orgao");
   const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
   const id = texto(dados, "id");
-  const arquivo = dados.get("arquivo");
-  if (!(arquivo instanceof File) || arquivo.size === 0) return { erro: "Escolha um arquivo." };
-  if (arquivo.size > LIMITE_ANEXO) return { erro: "O arquivo passa de 4 MB." };
-
-  const nomeSeguro = arquivo.name
-    .normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .slice(-80);
-  const caminho = `${orgao.id}/${id}/${Date.now()}-${nomeSeguro}`;
+  const arquivos = lerArquivos(dados);
+  if (typeof arquivos === "string") return { erro: arquivos };
+  if (!arquivos.length) return { erro: "Escolha ao menos um arquivo." };
 
   const supabase = await createClient();
-  const envio = await supabase.storage.from("protocolo").upload(caminho, arquivo, {
-    contentType: arquivo.type || "application/octet-stream",
-  });
-  if (envio.error) return { erro: `Não foi possível enviar: ${envio.error.message}` };
-
-  const { error } = await supabase.from("anexos").insert({
-    orgao_id: orgao.id,
-    documento_id: id,
-    nome_arquivo: arquivo.name,
-    caminho,
-    tipo_mime: arquivo.type || null,
-    tamanho: arquivo.size,
-  });
-  if (error) {
-    await supabase.storage.from("protocolo").remove([caminho]);
-    return { erro: mensagemErro(error) };
+  const nomes: string[] = [];
+  for (const arquivo of arquivos) {
+    const caminho = `${orgao.id}/${id}/${Date.now()}-${nomeSeguro(arquivo.name)}`;
+    const envio = await supabase.storage.from("protocolo").upload(caminho, arquivo, {
+      contentType: arquivo.type || "application/octet-stream",
+    });
+    if (envio.error) return { erro: `Não foi possível enviar ${arquivo.name}: ${envio.error.message}` };
+    const { error } = await supabase.from("anexos").insert({
+      orgao_id: orgao.id, documento_id: id, nome_arquivo: arquivo.name, caminho,
+      tipo_mime: arquivo.type || null, tamanho: arquivo.size,
+    });
+    if (error) {
+      await supabase.storage.from("protocolo").remove([caminho]);
+      return { erro: mensagemErro(error) };
+    }
+    nomes.push(arquivo.name);
   }
 
   revalidatePath(`/${slug}/painel/documentos/${id}`);
-  return { ok: `${arquivo.name} anexado.` };
+  return { ok: `${nomes.length === 1 ? nomes[0] : `${nomes.length} arquivos`} anexado(s).` };
 }
 
 export async function removerAnexo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
@@ -289,4 +382,84 @@ export async function revogarAcesso(_: EstadoFormulario, dados: FormData): Promi
   if (!count) return { erro: "Não foi possível revogar." };
   revalidatePath(`/${slug}/painel/documentos/${id}`);
   return { ok: "Acesso revogado." };
+}
+
+// ---------------------------------------------------------------------------
+// Prazos e atividades
+// ---------------------------------------------------------------------------
+
+export async function criarPrazo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const descricao = texto(dados, "descricao");
+  if (!descricao) return { erro: "Descreva a atividade." };
+  const supabase = await createClient();
+  const vence = await lerPrazo(supabase, orgao.id, dados);
+  if (!vence) return { erro: "Informe a data ou a quantidade de dias." };
+  const { error } = await supabase.from("documento_prazos").insert({
+    orgao_id: orgao.id, documento_id: id, descricao, vence_em: vence,
+    responsavel_id: texto(dados, "responsavel_id") || null, setor_id: texto(dados, "setor_id") || null,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Prazo incluído." };
+}
+
+export async function alterarPrazo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const vence = lerData(dados, "vence_em");
+  const justificativa = texto(dados, "justificativa");
+  if (!vence) return { erro: "Informe a nova data." };
+  if (justificativa.length < 3) return { erro: "Informe a justificativa da alteração." };
+  const supabase = await createClient();
+  const { error, count } = await supabase.from("documento_prazos")
+    .update({ vence_em: vence, justificativa }, { count: "exact" })
+    .eq("id", texto(dados, "prazo")).eq("orgao_id", orgao.id);
+  if (error) return { erro: mensagemErro(error) };
+  if (!count) return { erro: "Nada foi alterado." };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Prazo alterado." };
+}
+
+export async function concluirPrazo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("concluir_prazo", { p_prazo: texto(dados, "prazo"), p_concluido: texto(dados, "reabrir") !== "1" });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: texto(dados, "reabrir") === "1" ? "Prazo reaberto." : "Prazo marcado como realizado." };
+}
+
+// ---------------------------------------------------------------------------
+// Etiquetas (individual ou em lote)
+// ---------------------------------------------------------------------------
+
+export async function aplicarEtiqueta(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const etiqueta = texto(dados, "etiqueta_id");
+  const documentos = [...new Set([...dados.getAll("documentos").map(String), texto(dados, "id")].filter(Boolean))];
+  if (!etiqueta || !documentos.length) return { erro: "Escolha a etiqueta e ao menos um documento." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("documento_etiquetas").upsert(
+    documentos.map((documento_id) => ({ orgao_id: orgao.id, documento_id, etiqueta_id: etiqueta })),
+    { onConflict: "documento_id,etiqueta_id", ignoreDuplicates: true },
+  );
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: documentos.length > 1 ? `Etiqueta aplicada em ${documentos.length} documentos.` : "Etiqueta aplicada." };
+}
+
+export async function retirarEtiqueta(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error } = await supabase.from("documento_etiquetas").delete()
+    .eq("documento_id", texto(dados, "id")).eq("etiqueta_id", texto(dados, "etiqueta_id")).eq("orgao_id", orgao.id);
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Etiqueta retirada." };
 }
