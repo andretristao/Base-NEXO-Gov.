@@ -18,6 +18,7 @@ import {
   removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
+import { AssinaturasDocumento, type AssinaturaFeita, type PedidoAssinatura, type VersaoPdf } from "./AssinaturasDocumento";
 import { EnvioExterno, type ContatoEnvio, type EnvioOficio, type RespostaOficio } from "./EnvioExterno";
 import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
 import { RecebimentosLai, type Prorrogacao, type Recebimento } from "./RecebimentosLai";
@@ -57,7 +58,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ]);
   if (!doc) notFound();
   const externo = !!doc.perfil_externo_id;
-  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }, { data: recebimentos }, { data: prorrogacao }, { data: envios }, { data: respostasOficio }, { data: contatos }] = await Promise.all([
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }, { data: recebimentos }, { data: prorrogacao }, { data: envios }, { data: respostasOficio }, { data: contatos }, { data: versoesPdf }, { data: pedidosAssin }, { data: assinaturasFeitas }] = await Promise.all([
     supabase.rpc("setores_envolvidos", { p_documento: id }),
     supabase.rpc("meus_setores", { p_orgao: orgao.id }),
     supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
@@ -86,6 +87,10 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       .eq("documento_id", id).order("criado_em"),
     supabase.from("oficio_respostas").select("id, envio_id, autor_nome, texto, criado_em").eq("documento_id", id).order("criado_em"),
     supabase.from("contatos").select("id, nome, email, organizacao").eq("orgao_id", orgao.id).eq("ativo", true).not("email", "is", null).order("nome").limit(500),
+    supabase.from("pdf_versoes").select("id, anexo_id, versao, sha256, tamanho, origem, criado_em").eq("documento_id", id).order("versao"),
+    supabase.from("solicitacoes_assinatura")
+      .select("id, anexo_id, usuario_id, funcao, ordem, modalidade, situacao, motivo, prazo, solicitado_em, concluido_em").eq("documento_id", id).order("ordem").order("solicitado_em"),
+    supabase.from("assinaturas").select("id, solicitacao_id, anexo_id, nome, cpf, funcao, modalidade, criado_em, certificado").eq("documento_id", id).order("criado_em"),
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
@@ -430,6 +435,12 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
           anexos={(anexos ?? []).filter((a) => a.interacao_id)} avaliacao={avaliacao}
           podeResponder={podeEditar && !doc.arquivado_em} verCompleto={completo} />
       )}
+
+      <AssinaturasDocumento slug={slug} documentoId={doc.id} usuarioId={usuario.id} versoes={(versoesPdf ?? []) as VersaoPdf[]}
+        pedidos={((pedidosAssin ?? []) as Omit<PedidoAssinatura, "nome">[]).map((p) => ({ ...p, nome: equipe.find((e) => e.usuario_id === p.usuario_id)?.nome ?? "Usuário" }))}
+        assinaturas={(assinaturasFeitas ?? []) as AssinaturaFeita[]}
+        anexosPdf={(anexos ?? []).filter((a) => !a.interacao_id && (a.tipo_mime === "application/pdf" || a.nome_arquivo.toLowerCase().endsWith(".pdf")))}
+        pessoas={opcoesPessoa} podePedir={podeEditar && !doc.arquivado_em} />
 
       {(tipo.destinatario_externo || (envios ?? []).length > 0) && (
         <EnvioExterno slug={slug} documentoId={doc.id} envios={(envios ?? []) as EnvioOficio[]} respostas={(respostasOficio ?? []) as RespostaOficio[]}

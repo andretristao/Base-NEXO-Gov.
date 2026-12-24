@@ -14,6 +14,8 @@ type Resultado = {
   situacao: string; nivel_acesso: NivelAcesso; assunto: string | null; documento_id: string | null;
 };
 
+type AssinaturaRegistrada = { nome: string; funcao: string; modalidade: string; em: string; cpf: string | null; anexo: string | null; sha256: string };
+
 // Página pública: confirma que o documento existe e foi emitido pela plataforma. Para documento
 // restrito ou sigiloso mostra só a identificação, sem assunto nem conteúdo (LGPD e sigilo).
 export default async function Verificar({ searchParams }: PageProps<"/verificar">) {
@@ -21,10 +23,15 @@ export default async function Verificar({ searchParams }: PageProps<"/verificar"
   const bruto = (await searchParams).codigo;
   const codigo = typeof bruto === "string" ? bruto.trim().slice(0, 40) : "";
   let resultado: Resultado | null = null;
+  let assinaturas: AssinaturaRegistrada[] = [];
   if (codigo && supabaseConfigurado()) {
     const supabase = await createClient();
-    const { data } = await supabase.rpc("verificar_autenticidade", { p_codigo: codigo });
+    const [{ data }, { data: lista }] = await Promise.all([
+      supabase.rpc("verificar_autenticidade", { p_codigo: codigo }),
+      supabase.rpc("assinaturas_por_codigo", { p_codigo: codigo }),
+    ]);
     resultado = (data as Resultado | null) ?? null;
+    assinaturas = (lista as AssinaturaRegistrada[] | null) ?? [];
   }
 
   return (
@@ -37,6 +44,8 @@ export default async function Verificar({ searchParams }: PageProps<"/verificar"
         </div>
         <button type="submit" className="botao-primario">Verificar</button>
       </form>
+
+      <p className="mt-3 text-sm">Tem o arquivo PDF assinado? <Link href="/verificar/assinatura">Verifique as assinaturas do arquivo</Link>.</p>
 
       {codigo && (
         <section aria-labelledby="titulo-resultado" aria-live="polite" className="mt-8">
@@ -59,6 +68,19 @@ export default async function Verificar({ searchParams }: PageProps<"/verificar"
             </dl>
           ) : (
             <p className="mt-2">Confira se digitou o código corretamente. Documentos não emitidos pela plataforma não têm código válido.</p>
+          )}
+          {resultado && assinaturas.length > 0 && (
+            <>
+              <h3 className="mt-6 text-lg font-semibold">Assinaturas</h3>
+              <ul className="mt-2 list-disc space-y-1 pl-6">
+                {assinaturas.map((a, i) => (
+                  <li key={i}>
+                    {a.nome} ({a.funcao}){a.cpf ? `, CPF ${a.cpf}` : ""}{a.anexo ? `, no anexo ${a.anexo}` : ""}:{" "}
+                    {a.modalidade === "qualificada" ? "assinatura qualificada com certificado ICP-Brasil" : "assinatura eletrônica avançada"} em {formatarDataHora(a.em)}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           {resultado && resultado.nivel_acesso !== "publico" && (
             <p className="mt-3 text-sm text-texto-suave">

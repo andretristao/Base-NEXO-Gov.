@@ -16,6 +16,7 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
     {
       itens: [
         { href: `${base}/caixa`, rotulo: "Caixa de entrada", icone: "protocolo" },
+        { href: `${base}/assinaturas`, rotulo: "Minhas assinaturas", icone: "documento" },
         { href: base, rotulo: "Resumo", icone: "inicio" },
         { href: `${base}/documentos`, rotulo: "Documentos", icone: "documento" },
         { href: `${base}/documentos/quadro`, rotulo: "Quadro de tramitação", icone: "quadro" },
