@@ -25,13 +25,16 @@ type Resultado = {
 export default async function ConsultaProtocolo({ params, searchParams }: PageProps<"/[orgao]/protocolo">) {
   const { orgao: slug } = await params;
   const orgao = await exigirOrgao(slug);
-  const { numero } = await searchParams;
-  const informado = typeof numero === "string" ? numero.trim() : "";
+  const { numero, codigo } = await searchParams;
+  const porCodigo = typeof codigo === "string" ? codigo.trim().toUpperCase() : "";
+  const informado = porCodigo || (typeof numero === "string" ? numero.trim() : "");
 
   let resultado: Resultado | null = null;
   if (informado) {
     const supabase = await createClient();
-    const { data } = await supabase.rpc("consultar_protocolo", { p_orgao: orgao.id, p_protocolo: informado });
+    const { data } = porCodigo
+      ? await supabase.rpc("consultar_protocolo_codigo", { p_orgao: orgao.id, p_codigo: porCodigo })
+      : await supabase.rpc("consultar_protocolo", { p_orgao: orgao.id, p_protocolo: informado });
     resultado = data as Resultado | null;
   }
 
@@ -44,15 +47,25 @@ export default async function ConsultaProtocolo({ params, searchParams }: PagePr
         <div className="flex-1">
           <label htmlFor="numero" className="block font-semibold">Número do protocolo</label>
           <p id="numero-ajuda" className="text-sm text-texto-suave">No formato ano/número, por exemplo 2026/000012.</p>
-          <input id="numero" name="numero" defaultValue={informado} required aria-describedby="numero-ajuda"
+          <input id="numero" name="numero" defaultValue={porCodigo ? "" : informado} required aria-describedby="numero-ajuda"
             pattern="\d{4}/\d{1,6}" className="mt-1 w-full rounded border border-borda bg-fundo px-3 py-2" />
         </div>
         <button type="submit" className="botao-primario">Consultar</button>
       </form>
 
+      <form role="search" aria-label="Consultar pelo código verificador" className="mt-4 flex max-w-xl flex-wrap items-end gap-3">
+        <div className="flex-1">
+          <label htmlFor="codigo" className="block font-semibold">Ou pelo código verificador</label>
+          <p id="codigo-ajuda" className="text-sm text-texto-suave">Está no comprovante e no QR Code, no formato XXXX-XXXX-XXXX.</p>
+          <input id="codigo" name="codigo" defaultValue={porCodigo} required aria-describedby="codigo-ajuda"
+            className="mt-1 w-full rounded border border-borda bg-fundo px-3 py-2 font-mono uppercase" />
+        </div>
+        <button type="submit" className="botao-primario">Consultar código</button>
+      </form>
+
       <div role="status" aria-live="polite" className="mt-8">
         {informado && !resultado && (
-          <p className="font-semibold text-erro">Protocolo {informado} não encontrado. Confira o número e tente de novo.</p>
+          <p className="font-semibold text-erro">{porCodigo ? `Código ${porCodigo}` : `Protocolo ${informado}`} não encontrado. Confira e tente de novo.</p>
         )}
         {resultado && (
           <section aria-labelledby="titulo-resultado" className="rounded border border-borda p-5">

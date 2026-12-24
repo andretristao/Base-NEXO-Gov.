@@ -56,6 +56,16 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
   const supabase = await createClient();
   const prazo = await lerPrazo(supabase, orgao.id, dados);
 
+  // Atendimento presencial, por telefone ou correspondência: o servidor registra em nome
+  // de um usuário externo já cadastrado na Central (req. 089, 115, 119).
+  const docRequerente = texto(dados, "requerente_documento").replace(/\D/g, "");
+  let perfilExterno: string | null = null;
+  if (docRequerente) {
+    const { data: perfil } = await supabase.from("perfis_externos").select("id").eq("orgao_id", orgao.id).eq("documento", docRequerente).maybeSingle();
+    if (!perfil) return { erro: "Nenhum usuário externo com esse CPF/CNPJ. Peça que ele crie a conta na Central de Atendimento." };
+    perfilExterno = perfil.id;
+  }
+
   const { data, error } = await supabase
     .from("documentos")
     .insert({
@@ -72,6 +82,7 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
       privado,
       informativa: dados.get("informativa") === "on",
       arquivar_em: lerData(dados, "arquivar_em"),
+      perfil_externo_id: perfilExterno,
       ...(Number.isInteger(numeroManual) && numeroManual > 0 ? { numero: numeroManual } : {}),
     })
     .select("id, etapa_id")
@@ -550,4 +561,34 @@ export async function alternarSilencio(_: EstadoFormulario, dados: FormData): Pr
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${slug}/painel/documentos/${id}`);
   return { ok: texto(dados, "silenciar") === "sim" ? "Você não receberá avisos deste documento." : "Avisos reativados." };
+}
+
+// Resposta direta ao requerente externo, com anexos visíveis a ele na Central (req. 124, 132).
+export async function responderRequerente(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const resposta = texto(dados, "resposta");
+  if (resposta.length < 2) return { erro: "Escreva a resposta." };
+  const arquivos = lerArquivos(dados);
+  if (typeof arquivos === "string") return { erro: arquivos };
+
+  const supabase = await createClient();
+  const { data: interacao, error } = await supabase.rpc("responder_requerente", { p_documento: id, p_texto: resposta });
+  if (error) return { erro: mensagemErro(error) };
+  let falhas = 0;
+  for (const arquivo of arquivos) {
+    const caminho = `${orgao.id}/${id}/${Date.now()}-${nomeSeguro(arquivo.name)}`;
+    const envio = await supabase.storage.from("protocolo").upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
+    if (envio.error) { falhas++; continue; }
+    const { error: erroAnexo } = await supabase.from("anexos").insert({
+      orgao_id: orgao.id, documento_id: id, nome_arquivo: arquivo.name, caminho, tipo_mime: arquivo.type || null,
+      tamanho: arquivo.size, interacao_id: interacao as number, externo: true,
+    });
+    if (erroAnexo) { falhas++; await supabase.storage.from("protocolo").remove([caminho]); }
+  }
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return falhas
+    ? { erro: `Resposta enviada, mas ${falhas} anexo(s) falharam.` }
+    : { ok: "Resposta enviada. O requerente vê na Central de Atendimento." };
 }

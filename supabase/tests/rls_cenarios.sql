@@ -364,7 +364,8 @@ select public.dar_ciencia(:'dest_rh');
 update public.documento_destinos set ciente_em=now() where id=:'dest_pj';
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
 select public.dar_ciencia(:'dest_rh');
-select 'ciência: RH sim, PJ não (esperado t f): ' || (select ciente_por='00000000-0000-0000-0000-00000000000d' from public.documento_destinos where id=:'dest_rh')
+-- B alcança o RH subordinado (F1), então a ciência pode ter sido dele
+select 'ciência: RH sim, PJ não (esperado t f): ' || (select ciente_em is not null from public.documento_destinos where id=:'dest_rh')
   || ' ' || (select ciente_em is not null from public.documento_destinos where id=:'dest_pj');
 reset role;
 
@@ -615,4 +616,100 @@ select public.arquivar_no_setor(id) from public.documento_destinos where documen
 select 'arquivada na caixa do RH (esperado arquivado no setor): ' || situacao from public.setores_envolvidos(:'circ') where sigla='RH';
 insert into public.documento_silenciados (documento_id,orgao_id) values (:'circ',:'P');
 select 'silenciou (esperado 1): ' || count(*) from public.documento_silenciados where documento_id=:'circ';
+reset role;
+
+-- ===========================================================================
+\echo '--- F3a: Carta de Serviços e Central de Atendimento'
+reset role; set request.jwt.claims = '';
+insert into auth.users (id,email,raw_user_meta_data) values
+ ('00000000-0000-0000-0000-0000000000f1','cidadao@x.br','{"nome":"Carlos Cidadão"}'),
+ ('00000000-0000-0000-0000-0000000000f2','outro@x.br','{}');
+select public.configurar_carta_padrao(:'P');
+select id as t_req from public.tipos_documento where orgao_id=:'P' and sigla='REQX' \gset
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.orgaos set setor_distribuicao_id=:'s_sad', central_limite_hora=3 where id=:'P';
+\echo '(esperado erro: serviço digital sem tipo)'
+insert into public.servicos (orgao_id,nome) values (:'P','Sem tipo');
+insert into public.servicos (orgao_id,nome,tipo_id,prazo_dias,etapas,categoria_id)
+  select :'P','Certidão de tempo de contribuição',:'t_req',15,'{Análise,Emissão}',id from public.carta_categorias where orgao_id=:'P' and nome like 'Certidões%';
+insert into public.servicos (orgao_id,nome,tipo_id,setor_id) values (:'P','Revisão de benefício',:'t_req',:'s_rh');
+insert into public.servicos (orgao_id,nome,forma,atendimento_presencial) values (:'P','Prova de vida','presencial','Sede, 8h às 13h');
+\echo '(esperado erro: suspender sem motivo)'
+update public.servicos set situacao='suspenso' where nome='Revisão de benefício';
+select id as sv_cert from public.servicos where nome='Certidão de tempo de contribuição' \gset
+select id as sv_rev from public.servicos where nome='Revisão de benefício' \gset
+select id as sv_pres from public.servicos where nome='Prova de vida' \gset
+set role anon; set request.jwt.claims = '';
+select 'anon vê a Carta (esperado 3): ' || count(*) from public.servicos where orgao_id=:'P';
+select 'anon vê categorias (esperado 6): ' || count(*) from public.carta_categorias where orgao_id=:'P';
+\echo '(esperado erro: anon não abre protocolo)'
+select public.central_abrir_protocolo(:'sv_cert','Preciso da certidão');
+
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: abrir sem cadastro)'
+select public.central_abrir_protocolo(:'sv_cert','Preciso da certidão');
+\echo '(esperado erro: CPF inválido)'
+insert into public.perfis_externos (orgao_id,usuario_id,nome,documento,email) values (:'P','00000000-0000-0000-0000-0000000000f1','Carlos','12345678900','cidadao@x.br');
+insert into public.perfis_externos (orgao_id,usuario_id,nome,documento,email) values (:'P','00000000-0000-0000-0000-0000000000f1','Carlos Cidadão','52998224725','cidadao@x.br');
+\echo '(esperado erro: cadastro em nome de outro)'
+insert into public.perfis_externos (orgao_id,usuario_id,nome,documento,email) values (:'P','00000000-0000-0000-0000-0000000000f2','Falso','11144477735','outro@x.br');
+\echo '(esperado erro: serviço presencial)'
+select public.central_abrir_protocolo(:'sv_pres','Quero agendar');
+select (public.central_abrir_protocolo(:'sv_cert','Preciso da certidão de tempo de contribuição.')->>'id') as prot_ext \gset
+select 'comprovante tem setor de distribuição (esperado SAD): ' || (public.central_comprovante(:'prot_ext')->>'setor') ;
+select 'comprovante tem prazo (esperado sim): ' || case when public.central_comprovante(:'prot_ext')->>'vence_em' is not null then 'sim' else 'não' end;
+select (public.central_abrir_protocolo(:'sv_rev','Revisão da minha aposentadoria')->>'setor') as setor_rev \gset
+select 'serviço roteia ao setor dele (esperado Recursos Humanos): ' || :'setor_rev';
+select 'requerente não vê documentos pela tabela (esperado 0): ' || count(*) from public.documentos where id=:'prot_ext';
+select 'meus protocolos (esperado 2): ' || count(*) from public.central_meus_protocolos(:'P');
+select public.central_interagir(:'prot_ext','Segue documento complementar') as int1 \gset
+select 'anexo registrado (esperado 1): ' || public.central_registrar_anexos(:'prot_ext', :'int1', jsonb_build_array(jsonb_build_object('nome','rg.pdf','caminho',:'P'||'/'||:'prot_ext'||'/central/1-rg.pdf','tipo','application/pdf','tamanho',100)));
+\echo '(esperado erro: anexo fora do protocolo)'
+select public.central_registrar_anexos(:'prot_ext', null, jsonb_build_array(jsonb_build_object('nome','x','caminho',:'P'||'/outro/central/x')));
+\echo '(esperado erro: limite antiabuso)'
+select public.central_abrir_protocolo(:'sv_cert','Terceiro pedido');
+select public.central_abrir_protocolo(:'sv_cert','Quarto pedido');
+\echo '(esperado erro: avaliar antes de concluir)'
+select public.central_avaliar(:'prot_ext', 5);
+select 'requerente vê o próprio anexo (esperado 1): ' || count(*) from public.anexos where documento_id=:'prot_ext';
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'outro usuário não vê o protocolo (esperado vazio): ' || coalesce(public.central_protocolo(:'prot_ext')::text, 'vazio');
+\echo '(esperado erro: outro usuário interage)'
+select public.central_interagir(:'prot_ext','Intromissão');
+select 'outro usuário não vê o comprovante (esperado vazio): ' || coalesce(public.central_comprovante(:'prot_ext')::text, 'vazio');
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'equipe vê o protocolo externo (esperado central): ' || forma_abertura from public.documentos where id=:'prot_ext';
+select 'interessado vem do cadastro (esperado Carlos Cidadão): ' || interessado from public.documentos where id=:'prot_ext';
+select public.responder_requerente(:'prot_ext','Recebemos. A certidão será emitida em até 15 dias.') as resp1 \gset
+\echo '(esperado erro: trocar o requerente)'
+update public.documentos set requerente_id=null where id=:'prot_ext';
+select 'equipe vê as interações (esperado 2): ' || count(*) from public.documento_interacoes where documento_id=:'prot_ext';
+\echo '(esperado erro: equipe edita interação)'
+update public.documento_interacoes set texto='x' where documento_id=:'prot_ext';
+select id as cid_perfil from public.perfis_externos where usuario_id='00000000-0000-0000-0000-0000000000f1' \gset
+insert into public.documentos (orgao_id,tipo_id,assunto,perfil_externo_id) values (:'P',:'t_req','Atendimento no balcão',:'cid_perfil');
+select 'atendente abre em nome do requerente (esperado atendente): ' || forma_abertura || ' ' || nivel_acesso from public.documentos where assunto='Atendimento no balcão';
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select 'meus protocolos inclui o do balcão (esperado 4): ' || count(*) from public.central_meus_protocolos(:'P');
+select 'resposta nova (esperado 1): ' || respostas_novas from public.central_meus_protocolos(:'P') where id=:'prot_ext';
+select 'detalhe com interações (esperado 2): ' || jsonb_array_length(public.central_protocolo(:'prot_ext')->'interacoes');
+select 'lida após abrir (esperado 0): ' || respostas_novas from public.central_meus_protocolos(:'P') where id=:'prot_ext';
+reset role;
+select protocolo as prot_ext_num, codigo_verificador as cod_ext from public.documentos where id=:'prot_ext' \gset
+set role anon; set request.jwt.claims = '';
+select 'consulta por código não mostra assunto (esperado sem assunto): ' || coalesce(public.consultar_protocolo_codigo(:'P', :'cod_ext')->>'assunto', 'sem assunto');
+reset role;
+-- concluir o protocolo para avaliar
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.tramitar_documento(:'prot_ext', (select e.id from public.etapas e join public.tipos_documento t on t.fluxo_id=e.fluxo_id where t.id=:'t_req' and e.natureza='arquivamento' limit 1), null, 'Certidão emitida');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: mensagem em protocolo concluído)'
+select public.central_interagir(:'prot_ext','Mais uma coisa');
+select public.central_avaliar(:'prot_ext', 5, 'Rápido e claro');
+\echo '(esperado erro: avaliar duas vezes)'
+select public.central_avaliar(:'prot_ext', 1);
+select 'avaliação gravada (esperado 5): ' || (public.central_protocolo(:'prot_ext')->'avaliacao'->>'nota');
 reset role;

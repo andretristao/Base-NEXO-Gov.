@@ -29,6 +29,14 @@ export function servicosDoOrgao(orgao: Pick<Orgao, "tipo">): Servico[] {
       icone: "documento", disponivel: true, termos: "lei projeto decreto portaria requerimento moção indicação",
     },
     {
+      caminho: "central", titulo: "Central de Atendimento", texto: "Solicite serviços, protocole pedidos e acompanhe seus atendimentos.",
+      icone: "usuarios", disponivel: true, termos: "requerimento solicitação serviço pedido atendimento protocolar",
+    },
+    {
+      caminho: "carta-de-servicos", titulo: "Carta de Serviços", texto: "Todos os serviços, requisitos, etapas e prazos (Lei 13.460/2017).",
+      icone: "informacao", disponivel: true, termos: "serviços prazo requisitos documentos usuário",
+    },
+    {
       caminho: "protocolo", titulo: "Consulta de protocolo", texto: "Acompanhe a tramitação de um documento pelo número.",
       icone: "protocolo", disponivel: true, termos: "processo tramitação andamento ofício",
     },
