@@ -17,5 +17,10 @@
 			"service": "nexo-gov"
 		}
 	],
+	// Remetente dos e-mails (ofício eletrônico). A chave RESEND_API_KEY fica só como segredo do worker
+	// em Configurações > Variáveis e segredos; nunca neste arquivo.
+	"vars": {
+		"EMAIL_REMETENTE": "PREVINA <nao-responda@gov.nexoprojetosdesign.com.br>"
+	},
 	"observability": { "enabled": true }
 }

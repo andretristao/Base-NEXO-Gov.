@@ -868,3 +868,49 @@ set role anon; set request.jwt.claims = '';
 select 'estatística pública do e-SIC (esperado 1 Em andamento 1): ' || sum(total) || ' ' || max(situacao) || ' ' || sum(prorrogados) from public.esic_estatisticas(:'P');
 select 'estatística não tem pedidos de outros tipos (esperado 0): ' || count(*) from public.esic_estatisticas(:'P') where assunto <> 'Acesso à informação';
 reset role;
+
+-- ===========================================================================
+\echo '--- F3d: ofício eletrônico externo e contatos'
+insert into public.tipos_documento (orgao_id,nome,sigla,categoria,fluxo_id,destinatario_externo)
+  select orgao_id,'Ofício externo','OFX',categoria,fluxo_id,true from public.tipos_documento where orgao_id=:'P' and sigla='MEM';
+select id as t_of from public.tipos_documento where orgao_id=:'P' and destinatario_externo limit 1 \gset
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,destinatario,texto) values (:'P',:'t_of','Solicita certidão','Câmara Municipal','<p>Senhor Presidente, solicitamos...</p>');
+select id as doc_of from public.documentos where assunto='Solicita certidão' \gset
+insert into public.contatos (orgao_id,tipo,nome,documento,email) values (:'P','pj','Câmara Municipal','11222333000181','camara@x.br');
+insert into public.contatos (orgao_id,tipo,nome,email) values (:'P','pj','CAMARA MUNICIPAL','CAMARA@x.br');
+\echo '(esperado erro: CNPJ inválido)'
+insert into public.contatos (orgao_id,tipo,nome,documento) values (:'P','pj','Empresa X','11222333000100');
+select 'duplicados por e-mail e nome (esperado 2): ' || count(*) from public.contatos_duplicados(:'P');
+select id as cont1 from public.contatos where documento='11222333000181' \gset
+select id as cont2 from public.contatos where nome='CAMARA MUNICIPAL' \gset
+select 'unificou (esperado 1): ' || public.unificar_contatos(:'cont1', array[:'cont2']::uuid[]);
+select 'restou um contato (esperado 1): ' || count(*) from public.contatos where orgao_id=:'P';
+\echo '(esperado erro: memorando não vai a destinatário externo)'
+select public.criar_envio_oficio(:'doc_pj', 'Fulano', 'f@x.br');
+select (public.criar_envio_oficio(:'doc_of', 'Câmara Municipal', 'Camara@X.br', :'cont1')->>'token') as tok \gset
+select id as env1 from public.oficio_envios where documento_id=:'doc_of' \gset
+select 'guarda só o hash (esperado t): ' || (token_hash = public.hash_token(:'tok') and token_hash <> :'tok') from public.oficio_envios where id=:'env1';
+select public.registrar_envio_oficio(:'env1', true, 'msg_123', null);
+\echo '(esperado erro: registrar o resultado duas vezes)'
+select public.registrar_envio_oficio(:'env1', false, null, 'x');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'externo não vê envios nem contatos (esperado 0 0): ' || (select count(*) from public.oficio_envios) || ' ' || (select count(*) from public.contatos);
+set role anon; set request.jwt.claims = '';
+select 'link inválido não abre (esperado t): ' || (public.oficio_acessar('abc') is null);
+select 'destinatário abre com a numeração interna (esperado Solicita certidão t): ' || (o->>'assunto') || ' ' || ((o->>'numero') is not null) from (select public.oficio_acessar(:'tok') o) x;
+select public.oficio_acessar(:'tok') is not null as abriu2 \gset
+select public.oficio_responder(:'tok', 'Certidão segue em anexo ao nosso ofício 12/2026.');
+reset role;
+select 'acessos e resposta registrados (esperado 2 t): ' || acessos || ' ' || (respondido_em is not null) from public.oficio_envios where id=:'env1';
+select 'histórico do envio (esperado 3): ' || count(*) from public.tramitacoes where documento_id=:'doc_of' and tipo='envio_externo';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'equipe vê a resposta (esperado 1): ' || count(*) from public.oficio_respostas where documento_id=:'doc_of';
+\echo '(esperado erro: equipe não altera envio direto)'
+update public.oficio_envios set acessos=0 where id=:'env1';
+select public.revogar_envio_oficio(:'env1');
+set role anon; set request.jwt.claims = '';
+select 'link revogado não abre (esperado t): ' || (public.oficio_acessar(:'tok') is null);
+\echo '(esperado erro: responder com link revogado)'
+select public.oficio_responder(:'tok', 'De novo');
+reset role;

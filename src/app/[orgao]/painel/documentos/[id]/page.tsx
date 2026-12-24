@@ -6,6 +6,7 @@ import { EditorTexto } from "@/components/EditorTexto";
 import { TextoRico } from "@/components/TextoRico";
 import { mascararDocumentos } from "@/lib/dados-pessoais";
 import { exigirAcessoOrgao } from "@/lib/dal";
+import { emailConfigurado } from "@/lib/email";
 import {
   arvoreSetores, formatarData, formatarDataHora, formatarTamanho, identificacao, rotuloNatureza, rotuloNivel,
   rotuloMovimentacao, rotuloPrazo, situacaoDocumento, situacaoPrazo, type NivelAcesso,
@@ -17,6 +18,7 @@ import {
   removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
+import { EnvioExterno, type ContatoEnvio, type EnvioOficio, type RespostaOficio } from "./EnvioExterno";
 import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
 import { RecebimentosLai, type Prorrogacao, type Recebimento } from "./RecebimentosLai";
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
@@ -55,7 +57,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ]);
   if (!doc) notFound();
   const externo = !!doc.perfil_externo_id;
-  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }, { data: recebimentos }, { data: prorrogacao }] = await Promise.all([
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }, { data: recebimentos }, { data: prorrogacao }, { data: envios }, { data: respostasOficio }, { data: contatos }] = await Promise.all([
     supabase.rpc("setores_envolvidos", { p_documento: id }),
     supabase.rpc("meus_setores", { p_orgao: orgao.id }),
     supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
@@ -79,6 +81,11 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     doc.tipo_id === orgao.tipo_esic_id
       ? supabase.from("esic_prorrogacoes").select("dias, justificativa, vencimento_anterior, novo_vencimento, criado_em").eq("documento_id", id).maybeSingle()
       : Promise.resolve({ data: null }),
+    supabase.from("oficio_envios")
+      .select("id, destinatario_nome, destinatario_email, situacao, erro, enviado_em, expira_em, primeiro_acesso_em, ultimo_acesso_em, acessos, respondido_em, criado_em")
+      .eq("documento_id", id).order("criado_em"),
+    supabase.from("oficio_respostas").select("id, envio_id, autor_nome, texto, criado_em").eq("documento_id", id).order("criado_em"),
+    supabase.from("contatos").select("id, nome, email, organizacao").eq("orgao_id", orgao.id).eq("ativo", true).not("email", "is", null).order("nome").limit(500),
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
@@ -422,6 +429,12 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
           perfil={perfilExterno as PerfilExterno | null} interacoes={(interacoes ?? []) as Interacao[]}
           anexos={(anexos ?? []).filter((a) => a.interacao_id)} avaliacao={avaliacao}
           podeResponder={podeEditar && !doc.arquivado_em} verCompleto={completo} />
+      )}
+
+      {(tipo.destinatario_externo || (envios ?? []).length > 0) && (
+        <EnvioExterno slug={slug} documentoId={doc.id} envios={(envios ?? []) as EnvioOficio[]} respostas={(respostasOficio ?? []) as RespostaOficio[]}
+          contatos={(contatos ?? []) as ContatoEnvio[]} emailPronto={emailConfigurado()}
+          podeEnviar={podeEditar && tipo.destinatario_externo && !doc.arquivado_em && !doc.privado && doc.nivel_acesso !== "sigiloso"} />
       )}
 
       <RecebimentosLai slug={slug} documentoId={doc.id} esic={!!orgao.tipo_esic_id && doc.tipo_id === orgao.tipo_esic_id}
