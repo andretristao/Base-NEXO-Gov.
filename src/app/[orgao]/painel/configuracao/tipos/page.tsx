@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores, rotuloCategoria, rotuloNumeracao, type CategoriaDocumento, type TipoDocumento } from "@/lib/protocolo";
+import { carregarFormularios } from "@/lib/formularios-dados";
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import { excluirConfiguracao, salvarConfiguracao } from "../actions";
 
@@ -17,7 +18,8 @@ const CATEGORIAS = (Object.entries(rotuloCategoria) as [CategoriaDocumento, stri
 export default async function Tipos({ params }: PageProps<"/[orgao]/painel/configuracao/tipos">) {
   const { orgao: slug } = await params;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
-  const { tipos, fluxos, setores } = await carregarConfiguracao(orgao.id);
+  const [{ tipos, fluxos, setores }, formularios] = await Promise.all([carregarConfiguracao(orgao.id), carregarFormularios(orgao.id)]);
+  const opcoesFormulario = formularios.map((f) => ({ valor: f.id, rotulo: f.ativo ? f.nome : `${f.nome} (inativo)` }));
   const setoresAtivos = arvoreSetores(setores.filter((s) => s.ativo));
   const opcoesFluxo = fluxos.map((f) => ({ valor: f.id, rotulo: f.nome }));
 
@@ -68,6 +70,8 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
                 </label>
               </div>
               <CampoSelecao id={`numeracao-${t.id}`} name="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue={t.numeracao} />
+              <CampoSelecao id={`form-${t.id}`} name="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} defaultValue={t.formulario_id ?? ""}
+                ajuda="Usado quando o assunto ou o serviço não têm formulário próprio." />
               <details className="sm:col-span-2 lg:col-span-3">
                 <summary className="cursor-pointer">
                   Setores que emitem este tipo: {t.setores_emissores?.length ? `${t.setores_emissores.length} setor(es)` : "todos"}
@@ -104,6 +108,7 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
         <CampoSelecao id="categoria" rotulo="Categoria" opcoes={CATEGORIAS} defaultValue="proposicao" />
         <CampoSelecao id="fluxo_id" rotulo="Fluxo" opcoes={opcoesFluxo} />
         <CampoSelecao id="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue="tipo" />
+        <CampoSelecao id="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} />
         <label className="flex items-center gap-2">
           <input type="checkbox" name="publico" defaultChecked /> Publicar no portal quando concluído
         </label>

@@ -8,6 +8,8 @@ import { carregarConfiguracao, carregarLotacao, carregarPessoas } from "@/lib/pr
 import { createClient } from "@/lib/supabase/server";
 import { criarDocumento } from "../actions";
 import { AutoSalvar } from "./AutoSalvar";
+import { FormularioDoDocumento } from "./FormularioDoDocumento";
+import { carregarFormularios } from "@/lib/formularios-dados";
 
 export const metadata: Metadata = { title: "Novo documento" };
 
@@ -45,7 +47,7 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
 
   const ativos = config.tipos.filter((t) => t.ativo);
   const tipo = ativos.find((t) => t.id === (ler("tipo") || rascunho?.tipo_id)) ?? null;
-  const { data: assuntos } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id")
+  const { data: assuntos } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, formulario_id")
     .eq("orgao_id", orgao.id).eq("ativo", true).order("nome");
   const { data: modelos } = tipo
     ? await supabase
@@ -57,6 +59,10 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
         .order("nome")
     : { data: [] };
   const modelo = (modelos ?? []).find((m) => m.id === ler("modelo")) ?? null;
+  const formulariosAtivos = (await carregarFormularios(orgao.id)).filter((f) => f.ativo);
+  const mapaFormularios = Object.fromEntries(formulariosAtivos.map((f) => [f.id, { nome: f.nome, descricao: f.descricao, campos: f.campos }]));
+  const porAssunto = Object.fromEntries((assuntos ?? []).filter((a) => a.formulario_id && mapaFormularios[a.formulario_id]).map((a) => [a.id, a.formulario_id as string]));
+  const { data: perfilUsuario } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
 
   const meuSetor = config.setores.find((s) => s.id === lotacao.setor_id);
   const valores = {
@@ -110,6 +116,11 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
               defaultValue={r("assunto_id") ?? ""}
               opcoes={(assuntos ?? []).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
           </div>
+
+          <FormularioDoDocumento formularios={mapaFormularios} porAssunto={porAssunto}
+            doTipo={tipo.formulario_id && mapaFormularios[tipo.formulario_id] ? tipo.formulario_id : null}
+            contexto={{ nome: perfilUsuario?.nome ?? "", email: perfilUsuario?.email ?? "", documento: perfilUsuario?.cpf ?? "",
+              hoje: new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }) }} />
 
           {tipo.destinatario_externo && (
             <Campo id="destinatario" rotulo="Destinatário externo" defaultValue={r("destinatario")}

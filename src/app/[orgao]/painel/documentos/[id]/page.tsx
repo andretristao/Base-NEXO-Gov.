@@ -24,6 +24,8 @@ import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
 import { RecebimentosLai, type Prorrogacao, type Recebimento } from "./RecebimentosLai";
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
 import type { FormaAbertura, PerfilExterno } from "@/lib/central";
+import { FormularioDocumento } from "./FormularioDocumento";
+import { carregarFormulario, carregarPreenchidos } from "@/lib/formularios-dados";
 
 export const metadata: Metadata = { title: "Documento" };
 
@@ -94,6 +96,11 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
+  const preenchidos = await carregarPreenchidos(id);
+  const { data: formularioEsperado } = preenchidos.length ? { data: null }
+    : await supabase.rpc("formulario_para", { p_servico: doc.servico_id ?? null, p_assunto: doc.assunto_id ?? null, p_tipo: doc.tipo_id });
+  const formularioNovo = formularioEsperado ? await carregarFormulario(orgao.id, formularioEsperado as string) : null;
+  const { data: euMesmo } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
   const etapaAtual = config.etapas.find((e) => e.id === doc.etapa_id);
   const setorAtual = config.setores.find((s) => s.id === doc.setor_id);
   const etapasFluxo = config.etapas.filter((e) => e.fluxo_id === tipo.fluxo_id);
@@ -234,6 +241,13 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
           </div>
         )}
       </section>
+
+      {(preenchidos.length > 0 || formularioNovo) && (
+        <FormularioDocumento slug={slug} documento={doc.id} preenchidos={preenchidos} novo={formularioNovo}
+          podeEditar={podeEditar && emTramitacao && !(versoesPdf ?? []).some((v) => !v.anexo_id)} verCompleto={completo}
+          contexto={{ nome: euMesmo?.nome ?? "", email: euMesmo?.email ?? "", documento: euMesmo?.cpf ?? "",
+            hoje: new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }) }} />
+      )}
 
       <section aria-labelledby="titulo-anexos" className="mt-8">
         <h2 id="titulo-anexos" className="text-xl font-semibold">Anexos</h2>

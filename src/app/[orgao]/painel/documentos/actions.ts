@@ -43,9 +43,34 @@ async function lerPrazo(supabase: Cliente, orgaoId: string, dados: FormData) {
   return (vencimento as string | null) ?? null;
 }
 
+// Respostas do formulário configurado (JSON gravado pelo componente de preenchimento).
+function lerRespostasFormulario(dados: FormData): Record<string, unknown> {
+  const bruto = String(dados.get("formulario_respostas") ?? "");
+  if (!bruto || bruto.length > 200000) return {};
+  try {
+    const v = JSON.parse(bruto);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function salvarFormularioDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const documento = texto(dados, "documento");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("salvar_formulario_documento", {
+    p_documento: documento, p_formulario: texto(dados, "formulario_id"), p_respostas: lerRespostasFormulario(dados),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${documento}`);
+  return { ok: "Formulário salvo." };
+}
+
 export async function criarDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
   const slug = texto(dados, "orgao");
-  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const { orgao, usuario } = await exigirAcessoOrgao(slug, [...EDITORES]);
   const tipo = texto(dados, "tipo_id");
   const assunto = texto(dados, "assunto");
   if (!tipo || !assunto) return { erro: "Escolha o tipo e informe o assunto." };
@@ -66,6 +91,20 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
     const { data: perfil } = await supabase.from("perfis_externos").select("id").eq("orgao_id", orgao.id).eq("documento", docRequerente).maybeSingle();
     if (!perfil) return { erro: "Nenhum usuário externo com esse CPF/CNPJ. Peça que ele crie a conta na Central de Atendimento." };
     perfilExterno = perfil.id;
+  }
+
+  // Formulário do assunto (ou do tipo): confere as respostas antes de criar o documento.
+  const assuntoId = texto(dados, "assunto_id") || null;
+  const { data: formularioId } = await supabase.rpc("formulario_para", { p_servico: null, p_assunto: assuntoId, p_tipo: tipo });
+  const respostas = lerRespostasFormulario(dados);
+  if (formularioId) {
+    const { data: form } = await supabase.from("formularios").select("campos").eq("id", formularioId as string).single();
+    const { data: perfil } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
+    const { error: erroForm } = await supabase.rpc("validar_formulario", {
+      p_campos: form?.campos ?? [], p_respostas: respostas, p_publico: "interno",
+      p_contexto: { nome: perfil?.nome ?? null, email: perfil?.email ?? null, documento: perfil?.cpf ?? null },
+    });
+    if (erroForm) return { erro: mensagemErro(erroForm) };
   }
 
   const { data, error } = await supabase
@@ -90,6 +129,13 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
     .select("id, etapa_id")
     .single();
   if (error) return { erro: mensagemErro(error) };
+
+  if (formularioId) {
+    const { error: erroForm } = await supabase.rpc("salvar_formulario_documento", {
+      p_documento: data.id, p_formulario: formularioId as string, p_respostas: respostas,
+    });
+    if (erroForm) return { erro: `Documento criado, mas o formulário não foi gravado: ${mensagemErro(erroForm)}` };
+  }
 
   // Privado: o destinatário é a única pessoa além do remetente; a lista fecha aqui.
   if (privado) {

@@ -27,6 +27,7 @@ export async function salvarServico(_: EstadoFormulario, dados: FormData): Promi
     categoria_id: texto(dados, "categoria_id") || null,
     tipo_id: texto(dados, "tipo_id") || null,
     assunto_id: texto(dados, "assunto_id") || null,
+    formulario_id: texto(dados, "formulario_id") || null,
     setor_id: texto(dados, "setor_id") || null,
     forma: FORMAS.includes(forma) ? forma : "digital",
     publicos: dados.getAll("publicos").map(String).filter(Boolean),

@@ -6,6 +6,7 @@ import { formatarDataExtenso, formatarDataHora, identificacao } from "@/lib/prot
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import type { createClient } from "@/lib/supabase/server";
 import { sanitizarHtml, ehHtml, htmlDoTexto } from "@/lib/texto-rico";
+import { ehEstrutura, exibirValor, type CampoFormulario, type Respostas } from "@/lib/formularios";
 import { formatarCnpj, type Orgao } from "@/lib/tipos";
 
 type Cliente = Awaited<ReturnType<typeof createClient>>;
@@ -42,6 +43,18 @@ export async function gerarPdfDocumento(supabase: Cliente, orgao: Orgao, id: str
   ].filter(Boolean) as { rotulo: string; valor: string }[];
   const texto = mascararDocumentos(doc.texto, ver) ?? "";
 
+  // Respostas do formulário entram no PDF depois do texto (seções viram subtítulos).
+  const { data: formularios } = await supabase.from("documento_formularios").select("nome, campos, respostas").eq("documento_id", id).order("preenchido_em");
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const htmlFormularios = ((formularios ?? []) as { nome: string; campos: CampoFormulario[]; respostas: Respostas }[]).map((f) => {
+    const linhas = f.campos.map((c) => {
+      if (c.tipo === "titulo") return `<p><strong><u>${esc(c.rotulo)}</u></strong></p>`;
+      if (ehEstrutura(c) || !(c.id in f.respostas)) return "";
+      return `<p><strong>${esc(c.rotulo)}:</strong> ${esc(mascararDocumentos(exibirValor(c, f.respostas[c.id]), ver) ?? "")}</p>`;
+    }).join("");
+    return `<hr/><p><strong>${esc(f.nome)}</strong></p>${linhas}`;
+  }).join("");
+
   const bytes = await gerarPdf({
     titulo,
     cabecalho: {
@@ -51,7 +64,7 @@ export async function gerarPdfDocumento(supabase: Cliente, orgao: Orgao, id: str
     },
     local: `${orgao.municipio}/${orgao.uf}, ${formatarDataExtenso(doc.criado_em)}.`,
     campos,
-    html: sanitizarHtml(ehHtml(texto) ? texto : htmlDoTexto(texto)),
+    html: sanitizarHtml((ehHtml(texto) ? texto : htmlDoTexto(texto)) + htmlFormularios),
     assinatura: autor ? { nome: autor.nome || autor.email, cargo: lotacao?.cargo, setor: setorAutor?.nome } : null,
     rodape: `Protocolo ${doc.protocolo} · Gerado em ${formatarDataHora(new Date().toISOString())}${doc.nivel_acesso === "sigiloso" ? " · SIGILOSO" : ""}`,
     verificacao: doc.codigo_verificador

@@ -5,7 +5,7 @@ import { getUsuarioAtual } from "@/lib/dal";
 import { createClient } from "@/lib/supabase/server";
 
 const COLUNAS_SERVICO =
-  "id, categoria_id, nome, descricao, tipo_id, assunto_id, setor_id, forma, publicos, requisitos, documentos_necessarios, etapas, prazo_dias, prazo_uteis, atendimento_presencial, custo, palavras_chave, ordem, situacao, motivo_suspensao, publico_alvo";
+  "id, categoria_id, nome, descricao, tipo_id, assunto_id, formulario_id, setor_id, forma, publicos, requisitos, documentos_necessarios, etapas, prazo_dias, prazo_uteis, atendimento_presencial, custo, palavras_chave, ordem, situacao, motivo_suspensao, publico_alvo";
 
 // Carta de Serviços do órgão. O RLS entrega ao público só o que não está inativo;
 // a equipe do órgão recebe tudo (o filtro da tela decide o que mostrar).
