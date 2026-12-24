@@ -1,0 +1,21 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Deploy no Cloudflare Workers via OpenNext (instância PREVINA em gov.nexoprojetosdesign.com.br).
+	// As variáveis NEXT_PUBLIC_* entram no build: cadastre-as em Settings > Build > Variables.
+	"main": ".open-next/worker.js",
+	"name": "nexo-gov",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"services": [
+		{
+			// Autorreferência exigida pelo OpenNext; o nome tem que ser igual ao do worker.
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "nexo-gov"
+		}
+	],
+	"observability": { "enabled": true }
+}
