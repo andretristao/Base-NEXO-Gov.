@@ -39,6 +39,24 @@ export type TipoDocumento = {
   ativo: boolean;
   destinos_multiplos: boolean;
   destinatario_externo: boolean;
+  numeracao: "tipo" | "geral" | "assunto" | "manual";
+  setores_emissores: string[] | null;
+};
+
+export const rotuloNumeracao: Record<TipoDocumento["numeracao"], string> = {
+  tipo: "Automática por tipo de documento",
+  geral: "Automática geral (uma sequência para o órgão)",
+  assunto: "Automática por assunto",
+  manual: "Manual (quem cria informa o número)",
+};
+
+export const rotuloMovimentacao: Record<string, string> = {
+  tramitacao: "Tramitação",
+  despacho: "Despacho",
+  resposta: "Resposta",
+  encaminhamento: "Encaminhamento",
+  conclusao_setor: "Conclusão no setor",
+  reabertura_setor: "Reabertura no setor",
 };
 export type FaseSessao = { id: string; nome: string; ordem: number; ativo: boolean };
 

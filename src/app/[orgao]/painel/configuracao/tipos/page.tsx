@@ -2,11 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
-import { rotuloCategoria, type CategoriaDocumento } from "@/lib/protocolo";
+import { arvoreSetores, rotuloCategoria, rotuloNumeracao, type CategoriaDocumento, type TipoDocumento } from "@/lib/protocolo";
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import { excluirConfiguracao, salvarConfiguracao } from "../actions";
 
 export const metadata: Metadata = { title: "Tipos de documento" };
+
+const NUMERACOES = (Object.entries(rotuloNumeracao) as [TipoDocumento["numeracao"], string][])
+  .map(([valor, rotulo]) => ({ valor, rotulo }));
 
 const CATEGORIAS = (Object.entries(rotuloCategoria) as [CategoriaDocumento, string][])
   .map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -14,7 +17,8 @@ const CATEGORIAS = (Object.entries(rotuloCategoria) as [CategoriaDocumento, stri
 export default async function Tipos({ params }: PageProps<"/[orgao]/painel/configuracao/tipos">) {
   const { orgao: slug } = await params;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
-  const { tipos, fluxos } = await carregarConfiguracao(orgao.id);
+  const { tipos, fluxos, setores } = await carregarConfiguracao(orgao.id);
+  const setoresAtivos = arvoreSetores(setores.filter((s) => s.ativo));
   const opcoesFluxo = fluxos.map((f) => ({ valor: f.id, rotulo: f.nome }));
 
   if (fluxos.length === 0) {
@@ -33,7 +37,7 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
     <>
       <h1 className="text-2xl font-bold">Tipos de documento</h1>
       <p className="mt-1 text-texto-suave">
-        Cada tipo tem numeração própria por ano (ex.: PL nº 3/2026). Tipos públicos aparecem no portal quando concluídos.
+        Cada tipo define a numeração (por tipo, geral, por assunto ou manual) e quais setores podem emitir. Tipos públicos aparecem no portal quando concluídos.
       </p>
 
       <ul className="mt-6 space-y-3">
@@ -63,6 +67,23 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
                   <input type="checkbox" name="destinatario_externo" defaultChecked={t.destinatario_externo} /> Destinatário externo (ofício)
                 </label>
               </div>
+              <CampoSelecao id={`numeracao-${t.id}`} name="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue={t.numeracao} />
+              <details className="sm:col-span-2 lg:col-span-3">
+                <summary className="cursor-pointer">
+                  Setores que emitem este tipo: {t.setores_emissores?.length ? `${t.setores_emissores.length} setor(es)` : "todos"}
+                </summary>
+                <fieldset className="mt-2">
+                  <legend className="text-sm text-texto-suave">Sem nenhum marcado, qualquer setor emite. A administração sempre emite.</legend>
+                  <div className="mt-1 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {setoresAtivos.map((s) => (
+                      <label key={s.id} className="flex items-center gap-2">
+                        <input type="checkbox" name="setores_emissores" value={s.id} defaultChecked={t.setores_emissores?.includes(s.id)} />
+                        {s.nome} ({s.sigla})
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </details>
             </Formulario>
             <Formulario acao={excluirConfiguracao} botao={<>Excluir<span className="sr-only"> tipo {t.nome}</span></>} classeBotao="text-erro underline" className="mt-2 flex items-center gap-3">
               <input type="hidden" name="orgao" value={slug} />
@@ -82,6 +103,7 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
         <Campo id="sigla" rotulo="Sigla" placeholder="Ex.: PELO" required />
         <CampoSelecao id="categoria" rotulo="Categoria" opcoes={CATEGORIAS} defaultValue="proposicao" />
         <CampoSelecao id="fluxo_id" rotulo="Fluxo" opcoes={opcoesFluxo} />
+        <CampoSelecao id="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue="tipo" />
         <label className="flex items-center gap-2">
           <input type="checkbox" name="publico" defaultChecked /> Publicar no portal quando concluído
         </label>

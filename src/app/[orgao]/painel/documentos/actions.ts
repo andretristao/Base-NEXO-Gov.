@@ -50,6 +50,9 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
   const setoresDestino = dados.getAll("destinos").map(String).filter(Boolean);
   const setorDestino = texto(dados, "setor_destino");
   const usuarioDestino = texto(dados, "usuario_destino");
+  const privado = dados.get("privado") === "on";
+  if (privado && !usuarioDestino) return { erro: "Comunicação privada precisa de uma pessoa destinatária." };
+  const numeroManual = Number(texto(dados, "numero_manual"));
   const supabase = await createClient();
   const prazo = await lerPrazo(supabase, orgao.id, dados);
 
@@ -66,10 +69,21 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
       nivel_acesso: lerNivel(dados),
       prioridade: texto(dados, "prioridade") === "urgente" ? "urgente" : "normal",
       prazo,
+      privado,
+      informativa: dados.get("informativa") === "on",
+      arquivar_em: lerData(dados, "arquivar_em"),
+      ...(Number.isInteger(numeroManual) && numeroManual > 0 ? { numero: numeroManual } : {}),
     })
     .select("id, etapa_id")
     .single();
   if (error) return { erro: mensagemErro(error) };
+
+  // Privado: o destinatário é a única pessoa além do remetente; a lista fecha aqui.
+  if (privado) {
+    const { error: erroAcesso } = await supabase.from("documento_acessos")
+      .insert({ documento_id: data.id, usuario_id: usuarioDestino, orgao_id: orgao.id });
+    if (erroAcesso) return { erro: `Documento criado, mas o destinatário não foi gravado: ${mensagemErro(erroAcesso)}` };
+  }
 
   // Circular: um registro por setor de destino, cada um dá ciência.
   if (setoresDestino.length) {
@@ -462,4 +476,78 @@ export async function retirarEtiqueta(_: EstadoFormulario, dados: FormData): Pro
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${slug}/painel`, "layout");
   return { ok: "Etiqueta retirada." };
+}
+
+// ---------------------------------------------------------------------------
+// Vários setores: encaminhar, despachar/responder/concluir no setor, arquivar na caixa
+// ---------------------------------------------------------------------------
+
+export async function encaminharSetores(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const setores = dados.getAll("setores").map(String).filter(Boolean);
+  if (!setores.length) return { erro: "Escolha ao menos um setor." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("encaminhar_setores", {
+    p_documento: texto(dados, "id"), p_setores: setores, p_despacho: texto(dados, "despacho") || null,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: `Encaminhado a ${data} setor(es).` };
+}
+
+export async function movimentarNoSetor(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const acao = texto(dados, "acao");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("movimentar_no_setor", {
+    p_documento: texto(dados, "id"),
+    p_setor: texto(dados, "setor_id"),
+    p_tipo: acao === "reabrir" ? "reabertura_setor" : acao === "resposta" ? "resposta" : "despacho",
+    p_texto: texto(dados, "texto") || null,
+    p_concluir: dados.get("concluir") === "on",
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: acao === "reabrir" ? "Setor reaberto." : dados.get("concluir") === "on" ? "Parte do setor concluída." : "Movimentação registrada." };
+}
+
+export async function arquivarNoSetor(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug);
+  const supabase = await createClient();
+  const arquivar = texto(dados, "arquivar") !== "nao";
+  const { error } = await supabase.rpc("arquivar_no_setor", { p_destino: texto(dados, "destino"), p_arquivar: arquivar });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: arquivar ? "Arquivado na caixa do setor." : "Voltou para a caixa do setor." };
+}
+
+export async function responderCircular(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const resposta = texto(dados, "resposta");
+  if (!resposta) return { erro: "Escreva a resposta." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("documento_respostas").insert({
+    orgao_id: orgao.id, documento_id: texto(dados, "id"), texto: resposta,
+    restrita: texto(dados, "visibilidade") === "restrita", setor_id: texto(dados, "setor_id") || null,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Resposta registrada." };
+}
+
+export async function alternarSilencio(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao, usuario } = await exigirAcessoOrgao(slug);
+  const id = texto(dados, "id");
+  const supabase = await createClient();
+  const { error } = texto(dados, "silenciar") === "sim"
+    ? await supabase.from("documento_silenciados").insert({ documento_id: id, orgao_id: orgao.id })
+    : await supabase.from("documento_silenciados").delete().eq("documento_id", id).eq("usuario_id", usuario.id);
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return { ok: texto(dados, "silenciar") === "sim" ? "Você não receberá avisos deste documento." : "Avisos reativados." };
 }

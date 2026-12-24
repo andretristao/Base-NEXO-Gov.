@@ -6,7 +6,7 @@ import { exigirAcessoOrgao } from "@/lib/dal";
 import { mensagemErro } from "@/lib/erros";
 import { createClient } from "@/lib/supabase/server";
 
-type TipoCampo = "texto" | "opcional" | "numero" | "booleano";
+type TipoCampo = "texto" | "opcional" | "numero" | "booleano" | "lista";
 
 // Tabelas de configuração editáveis pelo administrador e os campos aceitos de cada uma.
 const TABELAS: Record<string, Record<string, TipoCampo>> = {
@@ -17,7 +17,7 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
   etapas: { fluxo_id: "texto", nome: "texto", ordem: "numero", natureza: "texto", setor_id: "opcional" },
   tipos_documento: {
     nome: "texto", sigla: "texto", categoria: "texto", fluxo_id: "texto", publico: "booleano", ativo: "booleano",
-    destinos_multiplos: "booleano", destinatario_externo: "booleano",
+    destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
   assuntos: { nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano" },
@@ -25,10 +25,15 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
 };
 
 function lerCampos(tabela: string, dados: FormData) {
-  const valores: Record<string, string | number | boolean | null> = {};
+  const valores: Record<string, string | number | boolean | string[] | null> = {};
   for (const [campo, tipo] of Object.entries(TABELAS[tabela])) {
     const bruto = String(dados.get(campo) ?? "").trim();
     if (tipo === "booleano") valores[campo] = dados.get(campo) === "on";
+    // lista de ids (checkboxes); vazia = sem restrição (null)
+    else if (tipo === "lista") {
+      const itens = dados.getAll(campo).map(String).filter(Boolean);
+      valores[campo] = itens.length ? itens : null;
+    }
     else if (tipo === "numero") valores[campo] = Number(bruto) || 0;
     else if (tipo === "opcional") valores[campo] = bruto || null;
     else valores[campo] = campo === "sigla" ? bruto.toUpperCase() : bruto;

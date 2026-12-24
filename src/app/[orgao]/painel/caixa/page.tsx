@@ -10,11 +10,16 @@ export const metadata: Metadata = { title: "Caixa de entrada" };
 const ABAS = [
   { valor: "comigo", rotulo: "Comigo" },
   { valor: "setor", rotulo: "Meu setor" },
-  { valor: "ciencia", rotulo: "Circulares" },
+  { valor: "ciencia", rotulo: "Circulares e encaminhados" },
   { valor: "prazos", rotulo: "Prazos" },
   { valor: "enviados", rotulo: "Criados por mim" },
 ] as const;
 type Aba = (typeof ABAS)[number]["valor"];
+
+// Data de hoje em Brasília (AAAA-MM-DD), para o arquivamento automático das circulares.
+function hojeBrasilia() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+}
 
 const CAMPOS = "id, protocolo, numero, ano, assunto, tipo_id, setor_id, responsavel_id, prazo, prioridade, nivel_acesso, atualizado_em, publicado_em, arquivado_em";
 
@@ -70,7 +75,10 @@ export default async function CaixaEntrada({ params, searchParams }: PageProps<"
       : Promise.resolve({ data: [] as Linha[] }),
     lotacao.setor_id
       ? supabase.from("documento_destinos").select(`id, documento_id, documentos!inner(${CAMPOS})`)
-          .eq("orgao_id", orgao.id).eq("setor_id", lotacao.setor_id).is("ciente_em", null).limit(200)
+          .eq("orgao_id", orgao.id).eq("setor_id", lotacao.setor_id).is("concluido_em", null).is("arquivado_em", null)
+          .is("documentos.arquivado_em", null)
+          .or(`arquivar_em.is.null,arquivar_em.gt.${hojeBrasilia()}`, { referencedTable: "documentos" })
+          .limit(200)
       : Promise.resolve({ data: [] as { id: string; documento_id: string; documentos: unknown }[] }),
     abertos().not("prazo", "is", null)
       .or(`responsavel_id.eq.${usuario.id}${lotacao.setor_id ? `,setor_id.eq.${lotacao.setor_id}` : ""}`)

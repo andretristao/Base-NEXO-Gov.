@@ -18,7 +18,7 @@ export const carregarConfiguracao = cache(async (orgaoId: string): Promise<Confi
     supabase.from("setores").select("id, nome, sigla, ativo, pai_id, responsavel_id, ramal, email").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("fluxos").select("id, nome, descricao").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("etapas").select("id, fluxo_id, nome, ordem, natureza, setor_id").eq("orgao_id", orgaoId).order("ordem"),
-    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo").eq("orgao_id", orgaoId).order("nome"),
+    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo, numeracao, setores_emissores").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("fases_sessao").select("id, nome, ordem, ativo").eq("orgao_id", orgaoId).order("ordem"),
   ]);
   return {

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Campo, CampoSelecao, CampoTexto, Formulario } from "@/components/Formulario";
+import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
+import { EditorTexto } from "@/components/EditorTexto";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores } from "@/lib/protocolo";
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
@@ -34,7 +35,8 @@ export default async function Modelos({ params }: PageProps<"/[orgao]/painel/mod
           <CampoSelecao id={`setor-${k}`} name="setor_id" rotulo="Setor" vazio="Todos os setores" opcoes={opcoesSetor} defaultValue={m?.setor_id ?? ""} />
         </div>
         <Campo id={`assunto-${k}`} name="assunto" rotulo="Assunto sugerido" defaultValue={m?.assunto ?? ""} />
-        <CampoTexto id={`texto-${k}`} name="texto" rotulo="Texto" rows={10} defaultValue={m?.texto ?? ""} />
+        <EditorTexto nome="texto" rotulo="Texto" valorInicial={m?.texto ?? ""}
+          ajuda="Use Importar DOCX para aproveitar modelos do Word. Variáveis preenchidas automaticamente: {orgao}, {municipio}, {data}, {usuario}, {cargo}, {setor}, {assunto}." />
         <label className="flex items-center gap-2">
           <input type="checkbox" name="ativo" defaultChecked={m?.ativo ?? true} /> Ativo
         </label>

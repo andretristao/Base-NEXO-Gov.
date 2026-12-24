@@ -9,14 +9,16 @@ import { formatarCnpj } from "@/lib/tipos";
 import { TextoRico } from "@/components/TextoRico";
 import { mascararDocumentos } from "@/lib/dados-pessoais";
 import { carregarPermissoes } from "@/lib/protocolo-dados";
+import { qrCodeSvg, urlVerificacao } from "@/lib/verificacao";
 import { BotaoImprimir } from "./BotaoImprimir";
 
 export const metadata: Metadata = { title: "Imprimir documento" };
 
 // Versão oficial para impressão ou "Salvar como PDF" do navegador: cabeçalho do órgão,
 // identificação, destinatário, texto e autoria, sem o menu do painel.
-export default async function ImprimirDocumento({ params }: PageProps<"/[orgao]/imprimir/documento/[id]">) {
+export default async function ImprimirDocumento({ params, searchParams }: PageProps<"/[orgao]/imprimir/documento/[id]">) {
   const { orgao: slug, id } = await params;
+  const folhaDeRosto = (await searchParams).folha === "rosto";
   const { orgao, usuario, papel } = await exigirAcessoOrgao(slug);
   const verCompleto = (await carregarPermissoes(orgao.id, usuario.id, papel)).verDadosPessoais;
   const supabase = await createClient();
@@ -42,6 +44,66 @@ export default async function ImprimirDocumento({ params }: PageProps<"/[orgao]/
     .map((d) => config.setores.find((s) => s.id === d.setor_id)?.nome)
     .filter(Boolean)
     .join("; ");
+  const url = doc.codigo_verificador ? await urlVerificacao(doc.codigo_verificador) : null;
+  const qr = url ? await qrCodeSvg(url) : null;
+  const titulo = `${tipo.nome} ${identificacao(tipo.sigla, doc.numero, doc.ano).replace(`${tipo.sigla} `, "")}`;
+  const verificacao = url && qr && (
+    <div className="flex items-center gap-3">
+      <span className="block h-24 w-24 shrink-0" role="img" aria-label={`QR Code para verificar a autenticidade em ${url}`}
+        dangerouslySetInnerHTML={{ __html: qr }} />
+      <p className="text-xs">
+        Verifique a autenticidade em <span className="break-all">{url.split("?")[0]}</span> com o código
+        <strong className="block font-mono text-sm">{doc.codigo_verificador}</strong>
+      </p>
+    </div>
+  );
+
+  if (folhaDeRosto) {
+    return (
+      <div className="mx-auto w-full max-w-3xl bg-white px-8 py-10 text-black print:p-0">
+        <p className="mb-6 flex gap-4 print:hidden">
+          <Link href={`/${slug}/painel/documentos/${id}`}>Voltar ao documento</Link>
+          <BotaoImprimir />
+        </p>
+        <main id="conteudo">
+          <header className="border-b-2 border-black pb-3 text-center">
+            <p className="text-lg font-bold uppercase">{orgao.nome}</p>
+            <p className="text-sm">{orgao.municipio}/{orgao.uf}</p>
+          </header>
+          <h1 className="mt-6 text-center text-2xl font-bold uppercase">Folha de rosto</h1>
+          <p className="mt-1 text-center text-sm">Identificação e movimentação de processo ou material não digital</p>
+          <dl className="mt-6 grid grid-cols-[11rem_1fr] gap-y-2 border border-black p-4">
+            <dt className="font-semibold">Protocolo</dt><dd className="font-mono text-2xl font-bold">{doc.protocolo}</dd>
+            <dt className="font-semibold">Documento</dt><dd className="text-lg font-semibold">{titulo}</dd>
+            <dt className="font-semibold">Assunto</dt><dd>{doc.assunto}</dd>
+            {doc.interessado && <><dt className="font-semibold">Interessado</dt><dd>{mascararDocumentos(doc.interessado, verCompleto)}</dd></>}
+            <dt className="font-semibold">Setor de origem</dt><dd>{setorAutor?.nome ?? "—"}</dd>
+            <dt className="font-semibold">Setor atual</dt><dd>{setor?.nome ?? "—"}</dd>
+            <dt className="font-semibold">Abertura</dt><dd>{formatarDataHora(doc.criado_em)}</dd>
+            {doc.nivel_acesso === "sigiloso" && <><dt className="font-semibold">Acesso</dt><dd className="font-bold">SIGILOSO</dd></>}
+          </dl>
+          <div className="mt-6">{verificacao}</div>
+          <table className="mt-8 w-full border-collapse text-left text-sm">
+            <caption className="mb-2 text-left font-semibold">Movimentação física</caption>
+            <thead>
+              <tr>
+                {["Data", "Setor de destino", "Recebido por", "Assinatura"].map((c) => (
+                  <th key={c} scope="col" className="border border-black px-2 py-1">{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 10 }, (_, i) => (
+                <tr key={i} className="h-9">
+                  {[0, 1, 2, 3].map((c) => <td key={c} className="border border-black"><span className="sr-only">vazio</span></td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-3xl bg-white px-8 py-10 text-black print:p-0">
@@ -87,7 +149,9 @@ export default async function ImprimirDocumento({ params }: PageProps<"/[orgao]/
           </p>
         )}
 
-        <footer className="mt-12 border-t border-black pt-2 text-xs">
+        {verificacao && <div className="mt-10">{verificacao}</div>}
+
+        <footer className="mt-6 border-t border-black pt-2 text-xs">
           Protocolo {doc.protocolo} · Documento gerado na plataforma NEXO Gov em {formatarDataHora(new Date().toISOString())}.
           {doc.nivel_acesso === "sigiloso" && " · DOCUMENTO SIGILOSO: divulgação restrita."}
         </footer>
