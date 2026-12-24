@@ -115,7 +115,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         {doc.privado && <span className="rounded border border-erro px-2 text-sm font-semibold">Comunicação privada</span>}
         {doc.informativa && <span className="rounded border border-borda px-2 text-sm">Meramente informativa</span>}
         <span className="ml-auto flex flex-wrap gap-4">
-          <Link href={`/${slug}/imprimir/documento/${doc.id}`}>Imprimir ou salvar em PDF</Link>
+          <a href={`/${slug}/pdf/documento/${doc.id}`}>PDF/A</a>
+          <Link href={`/${slug}/imprimir/documento/${doc.id}`}>Imprimir</Link>
           <Link href={`/${slug}/imprimir/documento/${doc.id}?folha=rosto`}>Folha de rosto</Link>
         </span>
       </div>
