@@ -17,6 +17,7 @@ import {
   removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
+import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
 import type { FormaAbertura, PerfilExterno } from "@/lib/central";
 
@@ -53,7 +54,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ]);
   if (!doc) notFound();
   const externo = !!doc.perfil_externo_id;
-  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }] = await Promise.all([
+  const [{ data: envolvidos }, { data: meusSetores }, { data: respostas }, { data: silencio }, { data: perfilExterno }, { data: interacoes }, { data: avaliacao }, { data: representacoes }] = await Promise.all([
     supabase.rpc("setores_envolvidos", { p_documento: id }),
     supabase.rpc("meus_setores", { p_orgao: orgao.id }),
     supabase.from("documento_respostas").select("id, setor_nome, autor_nome, texto, restrita, criado_em").eq("documento_id", id).order("criado_em"),
@@ -67,6 +68,11 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     externo
       ? supabase.from("documento_avaliacoes").select("nota, comentario, criado_em").eq("documento_id", id).maybeSingle()
       : Promise.resolve({ data: null }),
+    externo
+      ? supabase.from("representacoes")
+        .select("id, papel, documento_id, poderes, origem, comprovante, valido_ate, revogado_em, motivo_revogacao, criado_em, representante:perfis_externos!representacoes_representante_id_fkey(nome, documento)")
+        .eq("representado_id", doc.perfil_externo_id).or(`documento_id.is.null,documento_id.eq.${id}`).order("criado_em")
+      : Promise.resolve({ data: [] }),
   ]);
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
@@ -81,6 +87,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ...(acessos ?? []).map((a) => a.usuario_id),
     ...(leituras ?? []).map((l) => l.usuario_id),
     ...(prazos ?? []).flatMap((p) => [p.responsavel_id, p.concluido_por, p.criado_por]),
+    doc.encerrado_por,
   ].filter(Boolean))] as string[];
   const { data: pessoas } = ids.length
     ? await supabase.from("usuarios").select("id, nome, email").in("id", ids)
@@ -178,8 +185,10 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
             <Campo id="interessado" rotulo="Autor ou interessado" defaultValue={completo ? doc.interessado ?? "" : mascarar(doc.interessado)}
               readOnly={!completo && mascarar(doc.interessado) !== (doc.interessado ?? "")}
               ajuda={!completo && mascarar(doc.interessado) !== (doc.interessado ?? "") ? "CPF/CNPJ mascarado: seu perfil não vê dados pessoais completos." : undefined} />
-            <CampoSelecao id="assunto_id" rotulo="Classificação do assunto" vazio="Sem classificação" defaultValue={doc.assunto_id ?? ""}
-              opcoes={assuntos.filter((a) => a.ativo || a.id === doc.assunto_id).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
+            {!doc.assunto_id && (
+              <CampoSelecao id="assunto_id" rotulo="Classificação do assunto" vazio="Sem classificação" defaultValue=""
+                opcoes={assuntos.filter((a) => a.ativo).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
+            )}
             <div className="grid gap-4 sm:grid-cols-3">
               <Campo id="prazo" rotulo="Prazo" type="date" defaultValue={doc.prazo ?? ""} />
               <CampoSelecao id="prioridade" rotulo="Prioridade" defaultValue={doc.prioridade}
@@ -391,6 +400,15 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
               accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" ajuda="Ficam ligados a esta movimentação no histórico. Até 4 MB cada." />
           </Formulario>
         </section>
+      )}
+
+      {podeEditar && (
+        <GestaoProtocolo slug={slug} documentoId={doc.id} externo={externo}
+          assuntoAtual={assuntoAtual?.nome ?? null} assuntoAtualId={doc.assunto_id}
+          assuntos={assuntos.filter((a) => a.ativo).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))}
+          encerradoEm={doc.encerrado_em} encerradoPor={doc.encerrado_por ? nomes.get(doc.encerrado_por) ?? null : null}
+          concluido={!!doc.publicado_em || !!doc.arquivado_em}
+          representacoes={(representacoes ?? []) as unknown as Representacao[]} verCompleto={completo} />
       )}
 
       {externo && (

@@ -183,7 +183,8 @@ export async function salvarDocumento(_: EstadoFormulario, dados: FormData): Pro
         destinatario: texto(dados, "destinatario") || null,
         texto: texto(dados, "texto") || null,
         prazo: lerData(dados, "prazo"),
-        assunto_id: texto(dados, "assunto_id") || null,
+        // a classificação só entra aqui enquanto vazia; depois a troca pede justificativa (alterarAssunto)
+        ...(dados.has("assunto_id") ? { assunto_id: texto(dados, "assunto_id") || null } : {}),
         prioridade: texto(dados, "prioridade") === "urgente" ? "urgente" : "normal",
         ...(lerNivel(dados) ? { nivel_acesso: lerNivel(dados) } : {}),
       },
@@ -591,4 +592,75 @@ export async function responderRequerente(_: EstadoFormulario, dados: FormData):
   return falhas
     ? { erro: `Resposta enviada, mas ${falhas} anexo(s) falharam.` }
     : { ok: "Resposta enviada. O requerente vê na Central de Atendimento." };
+}
+
+// Troca da classificação do assunto com justificativa (req. 133).
+export async function alterarAssunto(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const justificativa = texto(dados, "justificativa");
+  if (justificativa.length < 5) return { erro: "Informe a justificativa da alteração." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("alterar_assunto", {
+    p_documento: id, p_assunto: texto(dados, "novo_assunto") || null, p_justificativa: justificativa,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return { ok: "Assunto alterado e registrado no histórico." };
+}
+
+// Encerramento definitivo ou reabertura do protocolo, sempre com justificativa (req. 125).
+export async function encerrarProtocolo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const encerrar = texto(dados, "acao") !== "reabrir";
+  const justificativa = texto(dados, "justificativa");
+  if (justificativa.length < 5) return { erro: "Informe a justificativa." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("encerrar_protocolo", { p_documento: id, p_encerrar: encerrar, p_justificativa: justificativa });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return { ok: encerrar ? "Protocolo encerrado. O requerente não pode mais interagir." : "Protocolo reaberto." };
+}
+
+const PAPEIS_REPRESENTACAO = ["procurador", "representante_legal", "interessado"] as const;
+
+// A equipe registra procurador, representante legal ou interessado a partir do instrumento apresentado (req. 131).
+export async function registrarRepresentacao(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const papel = texto(dados, "papel");
+  if (!(PAPEIS_REPRESENTACAO as readonly string[]).includes(papel)) return { erro: "Escolha o tipo de representação." };
+  const cpf = texto(dados, "representante").replace(/\D/g, "");
+  const comprovante = texto(dados, "comprovante");
+  if (comprovante.length < 4) return { erro: "Descreva o instrumento apresentado (procuração, contrato social, termo)." };
+  const supabase = await createClient();
+  const { data: doc } = await supabase.from("documentos").select("perfil_externo_id").eq("id", id).eq("orgao_id", orgao.id).maybeSingle();
+  if (!doc?.perfil_externo_id) return { erro: "Este documento não tem requerente externo." };
+  const { data: representante } = await supabase.from("perfis_externos").select("id").eq("orgao_id", orgao.id).eq("documento", cpf).maybeSingle();
+  if (!representante) return { erro: "Não há cadastro na Central com esse CPF/CNPJ. Peça que a pessoa crie a conta antes." };
+  const { error } = await supabase.from("representacoes").insert({
+    orgao_id: orgao.id, representado_id: doc.perfil_externo_id, representante_id: representante.id, papel,
+    documento_id: texto(dados, "abrangencia") === "todos" ? null : id,
+    poderes: texto(dados, "poderes") || null, origem: "atendente", comprovante,
+    valido_ate: lerData(dados, "valido_ate"),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return { ok: "Representação registrada." };
+}
+
+export async function revogarRepresentacaoEquipe(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("revogar_representacao", {
+    p_representacao: texto(dados, "representacao"), p_motivo: texto(dados, "motivo") || null,
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${texto(dados, "id")}`);
+  return { ok: "Representação revogada." };
 }

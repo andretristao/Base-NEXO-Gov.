@@ -60,6 +60,7 @@ export default async function Central({ params, searchParams }: PageProps<"/[org
               <p>Você entrou como <strong>{perfil?.nome ?? usuario.email}</strong>.</p>
               <ul className="mt-2 space-y-1">
                 <li><Link href={`${base}/protocolos`}>Meus protocolos</Link></li>
+                {perfil && <li><Link href={`${base}/procuradores`}>Procuradores e interessados</Link></li>}
                 <li><Link href={`${base}/cadastro`}>{perfil ? "Meu cadastro" : "Completar meu cadastro"}</Link></li>
                 <li>
                   <form action={`/${slug}/central/sair`} method="post">

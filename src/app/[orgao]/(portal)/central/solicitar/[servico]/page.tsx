@@ -7,6 +7,7 @@ import { turnstileSiteKey } from "@/lib/antiabuso";
 import { aceitaOnline, formatarDocumentoPessoa, rotuloPrazo } from "@/lib/central";
 import { carregarServico, carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
+import { carregarExigencias } from "@/lib/protocolo-dados";
 import { solicitarServico } from "../../actions";
 
 export const metadata: Metadata = { title: "Solicitar serviço" };
@@ -20,6 +21,7 @@ export default async function SolicitarServico({ params }: PageProps<"/[orgao]/c
   if (!perfil) redirect(`/${slug}/central/cadastro?proximo=${encodeURIComponent(aqui)}`);
   const servico = await carregarServico(orgao.id, id);
   if (!servico || !aceitaOnline(servico)) notFound();
+  const exigencias = servico.assunto_id ? (await carregarExigencias(orgao.id)).filter((e) => e.assunto_id === servico.assunto_id) : [];
 
   return (
     <>
@@ -48,8 +50,24 @@ export default async function SolicitarServico({ params }: PageProps<"/[orgao]/c
         <Campo id="assunto" rotulo="Resumo (opcional)" maxLength={200} ajuda={`Se ficar em branco, usamos “${servico.nome}”.`} />
         <CampoTexto id="descricao" rotulo="Descreva sua solicitação *" required minLength={10} maxLength={10000} rows={8}
           ajuda="Informe o que precisa, dados de matrícula ou benefício, se houver, e como prefere ser contatado." />
+        {exigencias.length > 0 && (
+          <fieldset className="space-y-3 rounded border border-borda p-4">
+            <legend className="px-1 font-semibold">Documentos exigidos</legend>
+            {exigencias.map((e) => (
+              <div key={e.id}>
+                <label htmlFor={`exig_${e.id}`} className="block font-semibold">{e.nome}{e.obrigatorio ? " *" : " (opcional)"}</label>
+                <p id={`exig_${e.id}-ajuda`} className="text-sm text-texto-suave">
+                  {e.orientacao ? `${e.orientacao} ` : ""}{e.extensoes.length ? `Formatos: ${e.extensoes.join(", ")}.` : ""}
+                </p>
+                <input id={`exig_${e.id}`} name={`exig_${e.id}`} type="file" multiple required={e.obrigatorio}
+                  aria-describedby={`exig_${e.id}-ajuda`} className="mt-1 block"
+                  accept={e.extensoes.length ? e.extensoes.map((x) => `.${x}`).join(",") : undefined} />
+              </div>
+            ))}
+          </fieldset>
+        )}
         <div>
-          <label htmlFor="arquivo" className="block font-semibold">Anexos</label>
+          <label htmlFor="arquivo" className="block font-semibold">{exigencias.length ? "Outros anexos" : "Anexos"}</label>
           <p id="arquivo-ajuda" className="text-sm text-texto-suave">PDF, imagens ou documentos de texto. Até 10 arquivos de 4 MB, somando no máximo 4,5 MB por envio.</p>
           <input id="arquivo" name="arquivo" type="file" multiple aria-describedby="arquivo-ajuda" className="mt-1 block"
             accept=".pdf,.png,.jpg,.jpeg,.odt,.doc,.docx,.txt" />

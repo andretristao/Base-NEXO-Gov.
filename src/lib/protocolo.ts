@@ -57,6 +57,11 @@ export const rotuloMovimentacao: Record<string, string> = {
   encaminhamento: "Encaminhamento",
   conclusao_setor: "Conclusão no setor",
   reabertura_setor: "Reabertura no setor",
+  encerramento: "Encerramento",
+  reabertura: "Reabertura",
+  troca_assunto: "Troca de assunto",
+  prazo: "Prazo",
+  representacao: "Representação",
 };
 export type FaseSessao = { id: string; nome: string; ordem: number; ativo: boolean };
 
@@ -155,9 +160,10 @@ export function formatarTamanho(bytes: number | null) {
 }
 
 // Situação resumida para listas e selos.
-export function situacaoDocumento(d: { publicado_em: string | null; arquivado_em: string | null }) {
+export function situacaoDocumento(d: { publicado_em: string | null; arquivado_em: string | null; encerrado_em?: string | null }) {
   if (d.arquivado_em) return "Arquivado";
   if (d.publicado_em) return "Concluído";
+  if (d.encerrado_em) return "Encerrado";
   return "Em tramitação";
 }
 

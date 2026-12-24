@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { formatarDia, type ItemMeusProtocolos } from "@/lib/central";
+import { formatarDia, ROTULO_PAPEL_EXTERNO, type ItemMeusProtocolos, type ProtocoloRepresentado } from "@/lib/central";
 import { carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
 import { formatarDataHora } from "@/lib/protocolo";
@@ -17,7 +17,11 @@ export default async function MeusProtocolos({ params, searchParams }: PageProps
   if (!usuario) redirect(`/${slug}/central/entrar?proximo=${encodeURIComponent(`/${slug}/central/protocolos`)}`);
 
   const supabase = await createClient();
-  const { data } = await supabase.rpc("central_meus_protocolos", { p_orgao: orgao.id });
+  const [{ data }, { data: representados }] = await Promise.all([
+    supabase.rpc("central_meus_protocolos", { p_orgao: orgao.id }),
+    supabase.rpc("central_protocolos_representados", { p_orgao: orgao.id }),
+  ]);
+  const acompanho = (representados ?? []) as ProtocoloRepresentado[];
   let lista = (data ?? []) as ItemMeusProtocolos[];
   if (situacao === "andamento") lista = lista.filter((p) => !p.concluido);
   if (situacao === "concluidos") lista = lista.filter((p) => p.concluido);
@@ -91,6 +95,32 @@ export default async function MeusProtocolos({ params, searchParams }: PageProps
         </table>
       ) : (
         <p className="mt-6">Nenhum protocolo por aqui. <Link href={`/${slug}/central`}>Veja os serviços disponíveis</Link>.</p>
+      )}
+
+      {acompanho.length > 0 && (
+        <table className="mt-10 w-full border-collapse text-left text-sm">
+          <caption className="text-left text-lg font-semibold">Protocolos que acompanho como procurador ou interessado</caption>
+          <thead>
+            <tr className="border-b border-borda">
+              <th scope="col" className="py-2 pr-3">Protocolo</th>
+              <th scope="col" className="pr-3">Assunto</th>
+              <th scope="col" className="pr-3">Requerente</th>
+              <th scope="col" className="pr-3">Como</th>
+              <th scope="col">Situação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {acompanho.map((p) => (
+              <tr key={`${p.id}-${p.papel}`} className="border-b border-borda align-top">
+                <td className="py-2 pr-3"><Link href={`/${slug}/central/protocolos/${p.id}`} className="font-semibold">{p.protocolo}</Link></td>
+                <td className="pr-3">{p.assunto}</td>
+                <td className="pr-3">{p.representado}</td>
+                <td className="pr-3">{ROTULO_PAPEL_EXTERNO[p.papel]}</td>
+                <td>{p.concluido ? `Concluído (${p.situacao})` : p.situacao}{p.setor ? ` · ${p.setor}` : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </>
   );

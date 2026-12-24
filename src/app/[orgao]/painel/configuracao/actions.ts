@@ -6,7 +6,7 @@ import { exigirAcessoOrgao } from "@/lib/dal";
 import { mensagemErro } from "@/lib/erros";
 import { createClient } from "@/lib/supabase/server";
 
-type TipoCampo = "texto" | "opcional" | "numero" | "booleano" | "lista";
+type TipoCampo = "texto" | "opcional" | "numero" | "booleano" | "lista" | "inteiro_opcional" | "csv";
 
 // Tabelas de configuração editáveis pelo administrador e os campos aceitos de cada uma.
 const TABELAS: Record<string, Record<string, TipoCampo>> = {
@@ -20,7 +20,11 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
     destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
-  assuntos: { nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano" },
+  assuntos: {
+    nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano",
+    prazo_dias: "inteiro_opcional", prazo_uteis: "booleano", descricao: "opcional",
+  },
+  assunto_anexos: { assunto_id: "texto", nome: "texto", orientacao: "opcional", obrigatorio: "booleano", extensoes: "csv", ordem: "numero" },
   feriados: { data: "texto", descricao: "texto", tipo: "texto" },
   carta_categorias: { nome: "texto", descricao: "opcional", icone: "texto", ordem: "numero", ativo: "booleano" },
   carta_publicos: { nome: "texto", ordem: "numero", ativo: "booleano" },
@@ -37,6 +41,9 @@ function lerCampos(tabela: string, dados: FormData) {
       valores[campo] = itens.length ? itens : null;
     }
     else if (tipo === "numero") valores[campo] = Number(bruto) || 0;
+    else if (tipo === "inteiro_opcional") valores[campo] = Number.isInteger(Number(bruto)) && Number(bruto) > 0 ? Number(bruto) : null;
+    // lista digitada separada por vírgula (ex.: extensões "pdf, jpg")
+    else if (tipo === "csv") valores[campo] = bruto.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
     else if (tipo === "opcional") valores[campo] = bruto || null;
     else valores[campo] = campo === "sigla" ? bruto.toUpperCase() : bruto;
   }

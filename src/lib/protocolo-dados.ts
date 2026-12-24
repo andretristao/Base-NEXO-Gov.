@@ -83,10 +83,23 @@ export const carregarEtiquetas = cache(async (orgaoId: string): Promise<Etiqueta
   return (data ?? []) as Etiqueta[];
 });
 
-export type Assunto = { id: string; nome: string; pai_id: string | null; setor_id: string | null; ativo: boolean };
+export type Assunto = {
+  id: string; nome: string; pai_id: string | null; setor_id: string | null; ativo: boolean;
+  prazo_dias: number | null; prazo_uteis: boolean; descricao: string | null;
+};
 
 export const carregarAssuntos = cache(async (orgaoId: string): Promise<Assunto[]> => {
   const supabase = await createClient();
-  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo").eq("orgao_id", orgaoId).order("nome");
+  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo, prazo_dias, prazo_uteis, descricao").eq("orgao_id", orgaoId).order("nome");
   return (data ?? []) as Assunto[];
+});
+
+// Documentos exigidos por assunto (obrigatórios ou opcionais, com extensões aceitas).
+export type Exigencia = { id: string; assunto_id: string; nome: string; orientacao: string | null; obrigatorio: boolean; extensoes: string[]; ordem: number };
+
+export const carregarExigencias = cache(async (orgaoId: string): Promise<Exigencia[]> => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("assunto_anexos").select("id, assunto_id, nome, orientacao, obrigatorio, extensoes, ordem")
+    .eq("orgao_id", orgaoId).order("ordem").order("nome");
+  return (data ?? []) as Exigencia[];
 });
