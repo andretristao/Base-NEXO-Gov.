@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores } from "@/lib/protocolo";
+import { carregarFormularios } from "@/lib/formularios-dados";
 import { carregarAssuntos, carregarConfiguracao, carregarExigencias } from "@/lib/protocolo-dados";
 import { excluirConfiguracao, salvarConfiguracao } from "../actions";
 
@@ -10,7 +11,8 @@ export const metadata: Metadata = { title: "Assuntos" };
 export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/configuracao/assuntos">) {
   const { orgao: slug } = await params;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
-  const [config, assuntos, exigencias] = await Promise.all([carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarExigencias(orgao.id)]);
+  const [config, assuntos, exigencias, formularios] = await Promise.all([carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarExigencias(orgao.id), carregarFormularios(orgao.id)]);
+  const opcoesFormulario = formularios.map((f) => ({ valor: f.id, rotulo: f.ativo ? f.nome : `${f.nome} (inativo)` }));
   const opcoesSetor = arvoreSetores(config.setores.filter((s) => s.ativo))
     .map((s) => ({ valor: s.id, rotulo: `${"— ".repeat(s.nivel)}${s.nome} (${s.sigla})` }));
   const arvore = arvoreSetores(assuntos);
@@ -33,12 +35,13 @@ export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/co
           return (
             <li key={a.id} className="rounded border border-borda p-4" style={{ marginLeft: `${a.nivel * 1.5}rem` }}>
               <Formulario acao={salvarConfiguracao} botao={<>Salvar<span className="sr-only"> {a.nome}</span></>}
-                className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_2fr_2fr_6rem_auto_auto_auto]">
+                className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_2fr_2fr_2fr_6rem_auto_auto_auto]">
                 {ocultos()}
                 <input type="hidden" name="id" value={a.id} />
                 <Campo id={`nome-${a.id}`} name="nome" rotulo="Assunto" defaultValue={a.nome} required />
                 <CampoSelecao id={`pai-${a.id}`} name="pai_id" rotulo="Agrupado em" vazio="Assunto principal" opcoes={opcoesPai(a.id)} defaultValue={a.pai_id ?? ""} />
                 <CampoSelecao id={`setor-${a.id}`} name="setor_id" rotulo="Setor responsável" vazio="Não definido" opcoes={opcoesSetor} defaultValue={a.setor_id ?? ""} />
+                <CampoSelecao id={`form-${a.id}`} name="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} defaultValue={a.formulario_id ?? ""} />
                 <Campo id={`prazo-${a.id}`} name="prazo_dias" rotulo="Prazo (dias)" type="number" min={1} defaultValue={a.prazo_dias ?? ""} />
                 <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="prazo_uteis" defaultChecked={a.prazo_uteis} /> Dias úteis</label>
                 <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="ativo" defaultChecked={a.ativo} /> Ativo</label>
@@ -91,12 +94,13 @@ export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/co
       </ul>
 
       <h2 className="mt-10 text-xl font-semibold">Novo assunto</h2>
-      <Formulario acao={salvarConfiguracao} botao="Incluir assunto" className="mt-3 grid max-w-4xl items-end gap-4 sm:grid-cols-[2fr_2fr_2fr_6rem_auto]">
+      <Formulario acao={salvarConfiguracao} botao="Incluir assunto" className="mt-3 grid max-w-4xl items-end gap-4 sm:grid-cols-[2fr_2fr_2fr_2fr_6rem_auto]">
         {ocultos()}
         <input type="hidden" name="ativo" value="on" />
         <Campo id="nome" rotulo="Assunto" required />
         <CampoSelecao id="pai_id" rotulo="Agrupado em" vazio="Assunto principal" opcoes={opcoesPai()} />
         <CampoSelecao id="setor_id" rotulo="Setor responsável" vazio="Não definido" opcoes={opcoesSetor} />
+        <CampoSelecao id="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} />
         <Campo id="prazo_dias" rotulo="Prazo (dias)" type="number" min={1} />
         <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="prazo_uteis" defaultChecked /> Dias úteis</label>
       </Formulario>

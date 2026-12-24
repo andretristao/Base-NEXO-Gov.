@@ -41,6 +41,7 @@ export type TipoDocumento = {
   destinatario_externo: boolean;
   numeracao: "tipo" | "geral" | "assunto" | "manual";
   setores_emissores: string[] | null;
+  formulario_id?: string | null;
 };
 
 export const rotuloNumeracao: Record<TipoDocumento["numeracao"], string> = {

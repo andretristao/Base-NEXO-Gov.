@@ -17,12 +17,12 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
   etapas: { fluxo_id: "texto", nome: "texto", ordem: "numero", natureza: "texto", setor_id: "opcional" },
   tipos_documento: {
     nome: "texto", sigla: "texto", categoria: "texto", fluxo_id: "texto", publico: "booleano", ativo: "booleano",
-    destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista",
+    destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista", formulario_id: "opcional",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
   assuntos: {
     nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano",
-    prazo_dias: "inteiro_opcional", prazo_uteis: "booleano", descricao: "opcional",
+    prazo_dias: "inteiro_opcional", prazo_uteis: "booleano", descricao: "opcional", formulario_id: "opcional",
   },
   assunto_anexos: { assunto_id: "texto", nome: "texto", orientacao: "opcional", obrigatorio: "booleano", extensoes: "csv", ordem: "numero" },
   feriados: { data: "texto", descricao: "texto", tipo: "texto" },

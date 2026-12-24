@@ -147,6 +147,18 @@ async function enviarArquivosCentral(supabase: Cliente, orgaoId: string, documen
   return null;
 }
 
+// respostas do formulário configurado (JSON gravado pelo componente de preenchimento)
+function lerRespostas(dados: FormData) {
+  const bruto = String(dados.get("formulario_respostas") ?? "");
+  if (!bruto || bruto.length > 200000) return null;
+  try {
+    const v = JSON.parse(bruto);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function solicitarServico(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
   const orgao = await orgaoDoFormulario(dados);
   const usuario = await getUsuarioAtual();
@@ -183,6 +195,7 @@ export async function solicitarServico(_: EstadoFormulario, dados: FormData): Pr
     p_servico: texto(dados, "servico"),
     p_texto: textoParaHtml(descricao),
     p_assunto: texto(dados, "assunto") || null,
+    p_formulario: lerRespostas(dados),
   });
   if (error) return { erro: mensagemErro(error) };
   const doc = data as { id: string };

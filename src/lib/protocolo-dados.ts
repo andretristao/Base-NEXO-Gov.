@@ -18,7 +18,7 @@ export const carregarConfiguracao = cache(async (orgaoId: string): Promise<Confi
     supabase.from("setores").select("id, nome, sigla, ativo, pai_id, responsavel_id, ramal, email").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("fluxos").select("id, nome, descricao").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("etapas").select("id, fluxo_id, nome, ordem, natureza, setor_id").eq("orgao_id", orgaoId).order("ordem"),
-    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo, numeracao, setores_emissores").eq("orgao_id", orgaoId).order("nome"),
+    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo, numeracao, setores_emissores, formulario_id").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("fases_sessao").select("id, nome, ordem, ativo").eq("orgao_id", orgaoId).order("ordem"),
   ]);
   return {
@@ -85,12 +85,12 @@ export const carregarEtiquetas = cache(async (orgaoId: string): Promise<Etiqueta
 
 export type Assunto = {
   id: string; nome: string; pai_id: string | null; setor_id: string | null; ativo: boolean;
-  prazo_dias: number | null; prazo_uteis: boolean; descricao: string | null;
+  prazo_dias: number | null; prazo_uteis: boolean; descricao: string | null; formulario_id: string | null;
 };
 
 export const carregarAssuntos = cache(async (orgaoId: string): Promise<Assunto[]> => {
   const supabase = await createClient();
-  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo, prazo_dias, prazo_uteis, descricao").eq("orgao_id", orgaoId).order("nome");
+  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo, prazo_dias, prazo_uteis, descricao, formulario_id").eq("orgao_id", orgaoId).order("nome");
   return (data ?? []) as Assunto[];
 });
 

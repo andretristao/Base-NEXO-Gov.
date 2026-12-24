@@ -3,11 +3,14 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Antirrobo } from "@/components/Antirrobo";
 import { Campo, CampoTexto, Formulario } from "@/components/Formulario";
+import { PreencherFormulario } from "@/components/formularios/PreencherFormulario";
 import { turnstileSiteKey } from "@/lib/antiabuso";
 import { aceitaOnline, formatarDocumentoPessoa, rotuloPrazo } from "@/lib/central";
 import { carregarServico, carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
+import { carregarFormulario } from "@/lib/formularios-dados";
 import { carregarExigencias } from "@/lib/protocolo-dados";
+import { createClient } from "@/lib/supabase/server";
 import { solicitarServico } from "../../actions";
 
 export const metadata: Metadata = { title: "Solicitar serviço" };
@@ -21,6 +24,9 @@ export default async function SolicitarServico({ params }: PageProps<"/[orgao]/c
   if (!perfil) redirect(`/${slug}/central/cadastro?proximo=${encodeURIComponent(aqui)}`);
   const servico = await carregarServico(orgao.id, id);
   if (!servico || !aceitaOnline(servico)) notFound();
+  const supabase = await createClient();
+  const { data: formularioId } = await supabase.rpc("formulario_para", { p_servico: servico.id, p_assunto: null, p_tipo: servico.tipo_id });
+  const formulario = formularioId ? await carregarFormulario(orgao.id, formularioId as string) : null;
   const exigencias = servico.assunto_id ? (await carregarExigencias(orgao.id)).filter((e) => e.assunto_id === servico.assunto_id) : [];
 
   return (
@@ -48,6 +54,14 @@ export default async function SolicitarServico({ params }: PageProps<"/[orgao]/c
         <input type="hidden" name="orgao" value={slug} />
         <input type="hidden" name="servico" value={servico.id} />
         <Campo id="assunto" rotulo="Resumo (opcional)" maxLength={200} ajuda={`Se ficar em branco, usamos “${servico.nome}”.`} />
+        {formulario && (
+          <fieldset className="rounded border border-borda p-4">
+            <legend className="px-1 text-lg font-semibold">{formulario.nome}</legend>
+            {formulario.descricao && <p className="mb-3 text-texto-suave">{formulario.descricao}</p>}
+            <PreencherFormulario campos={formulario.campos} publico="externo"
+              contexto={{ nome: perfil.nome, documento: perfil.documento, email: perfil.email, hoje: new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }) }} />
+          </fieldset>
+        )}
         <CampoTexto id="descricao" rotulo="Descreva sua solicitação *" required minLength={10} maxLength={10000} rows={8}
           ajuda="Informe o que precisa, dados de matrícula ou benefício, se houver, e como prefere ser contatado." />
         {exigencias.length > 0 && (

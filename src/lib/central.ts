@@ -14,6 +14,7 @@ export type ServicoCarta = {
   descricao: string;
   tipo_id: string | null;
   assunto_id: string | null;
+  formulario_id: string | null;
   setor_id: string | null;
   forma: FormaServico;
   publicos: string[];

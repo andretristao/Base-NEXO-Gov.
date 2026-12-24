@@ -78,6 +78,19 @@ html {
   .botao-primario:disabled {
     opacity: 0.6;
   }
+
+  .botao-secundario {
+    border-radius: 0.25rem;
+    border: 1px solid var(--primaria);
+    background: var(--fundo);
+    color: var(--primaria);
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+  }
+
+  .botao-secundario:disabled {
+    opacity: 0.6;
+  }
 }
 
 /* Dentro de um órgão, botões primários seguem a cor do órgão (validada com contraste AA). */

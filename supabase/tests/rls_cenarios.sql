@@ -963,3 +963,51 @@ select public.registrar_verificacao('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 reset role;
 select 'verificação ligada ao documento (esperado t): ' || (documento_id=:'doc_of') from public.verificacoes_assinatura where sha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 reset role;
+
+\echo '--- F4a: formulários'
+update public.orgaos set central_limite_hora=100 where id=:'P';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+\echo '(esperado erro: identificador repetido)'
+insert into public.formularios (orgao_id,nome,campos) values (:'P','Repetido','[{"id":"a","tipo":"texto_curto","rotulo":"A"},{"id":"a","tipo":"data","rotulo":"B"}]');
+insert into public.formularios (orgao_id,nome,campos) values (:'P','Pensão por morte','[
+ {"id":"secao","tipo":"titulo","rotulo":"Dependentes"},
+ {"id":"tem","tipo":"selecao_unica","rotulo":"Tem dependentes?","opcoes":["Sim","Não"],"obrigatorio":true},
+ {"id":"qtd","tipo":"inteiro","rotulo":"Quantos","obrigatorio":true,"min":1,"regra":{"efeito":"mostrar","combinar":"todas","condicoes":[{"campo":"tem","operador":"igual","valor":"Sim"}]}},
+ {"id":"cpf_dep","tipo":"cpf","rotulo":"CPF do dependente"},
+ {"id":"nome","tipo":"texto_curto","rotulo":"Requerente","bloqueado":true,"preencher":"nome"},
+ {"id":"parecer","tipo":"texto_longo","rotulo":"Parecer","visibilidade":"interno"}]') returning id as form \gset
+update public.formularios set descricao='Pedido de pensão', campos = campos || '[{"id":"obs","tipo":"texto_curto","rotulo":"Observação"}]' where id=:'form';
+select 'versão sobe ao mudar campos (esperado 2): ' || versao from public.formularios where id=:'form';
+update public.servicos set formulario_id=:'form' where id=:'sv_cert';
+select 'formulário do serviço (esperado t): ' || (public.formulario_para(:'sv_cert', null, null) = :'form');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+\echo '(esperado erro: externo não cria formulário)'
+insert into public.formularios (orgao_id,nome) values (:'P','Invasor');
+select 'externo lê a estrutura ativa (esperado 1): ' || count(*) from public.formularios where id=:'form';
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: campo obrigatório pela regra)'
+select public.central_abrir_protocolo(:'sv_cert','Pedido com formulário', null, '{"tem":"Sim"}');
+\echo '(esperado erro: CPF inválido no formulário)'
+select public.central_abrir_protocolo(:'sv_cert','Pedido com formulário', null, '{"tem":"Não","cpf_dep":"111.444.777-36"}');
+select (public.central_abrir_protocolo(:'sv_cert','Pedido com formulário', null,
+  '{"tem":"Sim","qtd":"2","cpf_dep":"111.444.777-35","nome":"Outro nome","parecer":"tentativa"}')->>'id') as prot_form \gset
+select 'cidadão vê as respostas sem o campo interno (esperado 6 f): ' || jsonb_array_length(f->'campos') || ' ' || (f->'respostas' ? 'parecer')
+  from (select public.central_formularios(:'prot_form')->0 f) x;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'outro cidadão não vê (esperado 0): ' || jsonb_array_length(public.central_formularios(:'prot_form'));
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'bloqueado e normalizado (esperado Carlos Cidadão 11144477735 f): ' || (respostas->>'nome') || ' ' || (respostas->>'cpf_dep') || ' ' || (respostas ? 'parecer')
+  from public.documento_formularios where documento_id=:'prot_form';
+\echo '(esperado erro: gravar respostas direto na tabela)'
+update public.documento_formularios set respostas='{}' where documento_id=:'prot_form';
+select public.salvar_formulario_documento(:'prot_form', :'form', '{"parecer":"Deferir","tem":"Não","nome":"Admin"}') is not null as salvou \gset
+select 'equipe completa o interno sem mudar o cidadão (esperado Deferir Sim Carlos Cidadão): ' || (respostas->>'parecer') || ' ' || (respostas->>'tem') || ' ' || (respostas->>'nome')
+  from public.documento_formularios where documento_id=:'prot_form';
+select 'histórico do formulário (esperado 1): ' || count(*) from public.tramitacoes where documento_id=:'prot_form' and tipo='formulario';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: cidadão não usa a gravação da equipe)'
+select public.salvar_formulario_documento(:'prot_form', :'form', '{"parecer":"x"}');
+reset role;
+select 'CNPJ alfanumérico (esperado t f): ' || public.cnpj_valido('12ABC34501DE35') || ' ' || public.cnpj_valido('12ABC34501DE34');

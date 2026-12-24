@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Campo, CampoSelecao, CampoTexto, Formulario } from "@/components/Formulario";
 import { carregarCarta, carregarServico } from "@/lib/central-dados";
 import { exigirAcessoOrgao } from "@/lib/dal";
+import { carregarFormularios } from "@/lib/formularios-dados";
 import { arvoreSetores } from "@/lib/protocolo";
 import { carregarAssuntos, carregarConfiguracao } from "@/lib/protocolo-dados";
 import { excluirServico, salvarServico } from "../actions";
@@ -15,9 +16,10 @@ export default async function EditarServico({ params, searchParams }: PageProps<
   const { salvo } = await searchParams;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
   const novo = id === "novo";
-  const [config, assuntos, carta, servico] = await Promise.all([
-    carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarCarta(orgao.id), novo ? Promise.resolve(null) : carregarServico(orgao.id, id),
+  const [config, assuntos, carta, servico, formularios] = await Promise.all([
+    carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarCarta(orgao.id), novo ? Promise.resolve(null) : carregarServico(orgao.id, id), carregarFormularios(orgao.id),
   ]);
+  const opcoesFormulario = formularios.map((f) => ({ valor: f.id, rotulo: f.ativo ? f.nome : `${f.nome} (inativo)` }));
   if (!novo && !servico) notFound();
   const s = servico;
   const opcoesSetor = arvoreSetores(config.setores.filter((x) => x.ativo))
@@ -49,6 +51,8 @@ export default async function EditarServico({ params, searchParams }: PageProps<
           <CampoSelecao id="tipo_id" rotulo="Tipo de documento do protocolo" vazio="Nenhum (só presencial)" opcoes={opcoesTipo} defaultValue={s?.tipo_id ?? ""}
             ajuda="Obrigatório para atendimento digital." />
           <CampoSelecao id="assunto_id" rotulo="Assunto relacionado" vazio="Nenhum" opcoes={opcoesAssunto} defaultValue={s?.assunto_id ?? ""} />
+          <CampoSelecao id="formulario_id" rotulo="Formulário da solicitação" vazio="O do assunto ou do tipo, se houver" opcoes={opcoesFormulario}
+            defaultValue={s?.formulario_id ?? ""} ajuda="Campos que o cidadão preenche ao pedir este serviço na Central." />
           <Campo id="custo" rotulo="Custo" defaultValue={s?.custo ?? ""} placeholder="Gratuito" />
         </div>
         <fieldset>

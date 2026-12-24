@@ -1,3 +1,5 @@
+import { RespostasFormulario } from "@/components/formularios/RespostasFormulario";
+import type { CampoFormulario, Respostas } from "@/lib/formularios";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -40,6 +42,8 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
   const { data } = await supabase.rpc("central_protocolo", { p_documento: id });
   const p = data as ProtocoloCentral | null;
   if (!p) notFound();
+  const { data: formularios } = await supabase.rpc("central_formularios", { p_documento: id });
+  const preenchidos = (formularios ?? []) as { nome: string; campos: CampoFormulario[]; respostas: Respostas }[];
   const { data: recebimentos } = await supabase.from("recebimentos_fisicos")
     .select("id, numero, descricao, quantidade, recebido_em, setor_nome").eq("documento_id", id).order("numero");
 
@@ -85,6 +89,12 @@ export default async function ProtocoloRequerente({ params, searchParams }: Page
 
       <section aria-labelledby="t-pedido" className="mt-6">
         <h2 id="t-pedido" className="text-lg font-semibold">Sua solicitação</h2>
+        {preenchidos.map((f, i) => (
+          <div key={i} className="mt-3 rounded border border-borda p-4">
+            <h3 className="mb-2 font-semibold">{f.nome}</h3>
+            <RespostasFormulario campos={f.campos} respostas={f.respostas} />
+          </div>
+        ))}
         <TextoRico texto={p.texto} className="mt-2" />
         <Arquivos slug={slug} lista={p.anexos} />
       </section>
