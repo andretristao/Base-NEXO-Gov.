@@ -55,6 +55,14 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
                   <input type="checkbox" name="ativo" defaultChecked={t.ativo} /> Ativo
                 </label>
               </div>
+              <div className="flex flex-wrap gap-4 pb-2 sm:col-span-2">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" name="destinos_multiplos" defaultChecked={t.destinos_multiplos} /> Vários setores de destino (circular)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" name="destinatario_externo" defaultChecked={t.destinatario_externo} /> Destinatário externo (ofício)
+                </label>
+              </div>
             </Formulario>
             <Formulario acao={excluirConfiguracao} botao={<>Excluir<span className="sr-only"> tipo {t.nome}</span></>} classeBotao="text-erro underline" className="mt-2 flex items-center gap-3">
               <input type="hidden" name="orgao" value={slug} />
@@ -76,6 +84,12 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
         <CampoSelecao id="fluxo_id" rotulo="Fluxo" opcoes={opcoesFluxo} />
         <label className="flex items-center gap-2">
           <input type="checkbox" name="publico" defaultChecked /> Publicar no portal quando concluído
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="destinos_multiplos" /> Vários setores de destino (circular)
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="destinatario_externo" /> Destinatário externo (ofício)
         </label>
       </Formulario>
     </>

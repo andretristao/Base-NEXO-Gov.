@@ -7,7 +7,19 @@ export type TipoSessao = "ordinaria" | "extraordinaria" | "solene" | "especial";
 export type SituacaoSessao = "agendada" | "realizada" | "cancelada";
 export type ResultadoPauta = "lido" | "aprovado" | "rejeitado" | "adiado" | "retirado" | "vista";
 
-export type Setor = { id: string; nome: string; sigla: string; ativo: boolean };
+export type NivelAcesso = "publico" | "restrito" | "sigiloso";
+export type Prioridade = "normal" | "urgente";
+
+export type Setor = {
+  id: string;
+  nome: string;
+  sigla: string;
+  ativo: boolean;
+  pai_id: string | null;
+  responsavel_id: string | null;
+  ramal: string | null;
+  email: string | null;
+};
 export type Fluxo = { id: string; nome: string; descricao: string | null };
 export type Etapa = {
   id: string;
@@ -25,6 +37,8 @@ export type TipoDocumento = {
   fluxo_id: string;
   publico: boolean;
   ativo: boolean;
+  destinos_multiplos: boolean;
+  destinatario_externo: boolean;
 };
 export type FaseSessao = { id: string; nome: string; ordem: number; ativo: boolean };
 
@@ -33,6 +47,12 @@ export const rotuloCategoria: Record<CategoriaDocumento, string> = {
   proposicao: "Proposição legislativa",
   ato: "Ato normativo",
   ata: "Ata",
+};
+
+export const rotuloNivel: Record<NivelAcesso, string> = {
+  publico: "Público",
+  restrito: "Restrito (servidores do órgão)",
+  sigiloso: "Sigiloso (só autorizados)",
 };
 
 export const rotuloNatureza: Record<NaturezaEtapa, string> = {
@@ -179,4 +199,41 @@ export function tempoDecorrido(iso: string, agora = Date.now()) {
 // Instante de n dias atrás, em ISO, para filtros de "parados" e "recentes".
 export function diasAtras(n: number) {
   return new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+}
+
+// Prazo em relação a hoje (Brasília): vencido, vence hoje, vence em breve (até 2 dias) ou no prazo.
+export function situacaoPrazo(prazo: string | null, hoje = partesDataHora(new Date().toISOString()).data) {
+  if (!prazo) return null;
+  if (prazo < hoje) return "vencido" as const;
+  if (prazo === hoje) return "hoje" as const;
+  const limite = new Date(`${hoje}T12:00:00-03:00`);
+  limite.setDate(limite.getDate() + 2);
+  if (prazo <= partesDataHora(limite.toISOString()).data) return "breve" as const;
+  return "ok" as const;
+}
+
+export const rotuloPrazo = { vencido: "Vencido", hoje: "Vence hoje", breve: "Vence em breve", ok: "No prazo" } as const;
+
+// Substitui {orgao}, {municipio}, {data}, {usuario}, {cargo}, {setor} e {assunto} num modelo.
+export function preencherModelo(texto: string, valores: Record<string, string>) {
+  return texto.replace(/\{(\w+)\}/g, (inteiro, chave: string) => valores[chave] ?? inteiro);
+}
+
+// Setores em ordem de árvore, com profundidade (para recuo e "SAD › RH").
+export function arvoreSetores<T extends { id: string; nome: string; pai_id: string | null }>(setores: T[]) {
+  const filhos = new Map<string | null, T[]>();
+  const ids = new Set(setores.map((s) => s.id));
+  for (const s of setores) {
+    const pai = s.pai_id && ids.has(s.pai_id) ? s.pai_id : null;
+    filhos.set(pai, [...(filhos.get(pai) ?? []), s]);
+  }
+  const saida: (T & { nivel: number })[] = [];
+  const visitar = (pai: string | null, nivel: number) => {
+    for (const s of (filhos.get(pai) ?? []).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))) {
+      saida.push({ ...s, nivel });
+      visitar(s.id, nivel + 1);
+    }
+  };
+  visitar(null, 0);
+  return saida;
 }

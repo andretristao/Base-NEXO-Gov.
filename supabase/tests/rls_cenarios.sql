@@ -257,3 +257,124 @@ reset role;
 select 'C não apagou nem alterou (esperado 3 2): ' || (select count(*) from public.noticias where orgao_id='10000000-0000-0000-0000-000000000001')
   || ' ' || (select count(*) from public.banners where titulo <> 'hack');
 select 'auditoria registrou o conteúdo (esperado >=5): ' || count(*) from public.auditoria where tabela in ('public.noticias', 'public.banners', 'public.atalhos');
+
+-- ===========================================================================
+-- Núcleo GED: organograma, lotação, limite, comunicação, sigilo, circular, leitura, modelos
+-- (A admin pref · B editor pref · D gestor pref · C admin câmara)
+-- ===========================================================================
+
+\echo '--- GED: comunicação institucional'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select public.configurar_comunicacao('10000000-0000-0000-0000-000000000001');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.configurar_comunicacao('10000000-0000-0000-0000-000000000001');
+select public.configurar_comunicacao('10000000-0000-0000-0000-000000000001');
+select 'pref: tipos após comunicação (esperado 7): ' || count(*) from public.tipos_documento where orgao_id='10000000-0000-0000-0000-000000000001';
+select 'MEM sem documentos foi para a comunicação, OF com documentos ficou (esperado Comunicação interna|Administrativo): '
+  || (select f.nome from public.tipos_documento t join public.fluxos f on f.id=t.fluxo_id where t.orgao_id='10000000-0000-0000-0000-000000000001' and t.sigla='MEM')
+  || '|' || (select f.nome from public.tipos_documento t join public.fluxos f on f.id=t.fluxo_id where t.orgao_id='10000000-0000-0000-0000-000000000001' and t.sigla='OF');
+select 'modelos criados (esperado 5): ' || count(*) from public.modelos_documento where orgao_id='10000000-0000-0000-0000-000000000001';
+
+\echo '--- GED: organograma e lotação'
+insert into public.setores (orgao_id,nome,sigla) values ('10000000-0000-0000-0000-000000000001','Recursos Humanos','RH');
+update public.setores set pai_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='SAD'), ramal='201'
+  where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH';
+update public.setores set pai_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH')
+  where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='SAD';
+update public.setores set pai_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000002' limit 1)
+  where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH';
+select 'RH subordinado à SAD (esperado SAD): ' || p.sigla from public.setores s join public.setores p on p.id=s.pai_id where s.orgao_id='10000000-0000-0000-0000-000000000001' and s.sigla='RH';
+update public.membros set setor_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='SAD'), cargo='Assistente'
+  where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000b';
+update public.membros set setor_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH'), cargo='Chefe de RH'
+  where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000d';
+update public.membros set setor_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000002' limit 1)
+  where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000b';
+select 'A vê usuários com lotação (esperado 3 SAD,RH): ' || count(*) || ' ' || string_agg(s.sigla, ',' order by s.sigla desc)
+  from public.usuarios_do_orgao('10000000-0000-0000-0000-000000000001') u left join public.setores s on s.id=u.setor_id;
+update public.orgaos set limite_usuarios=3 where id='10000000-0000-0000-0000-000000000001';
+reset role;
+
+\echo '--- GED: limite de usuários'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000005","aal":"aal2"}';
+update public.orgaos set limite_usuarios=3 where id='10000000-0000-0000-0000-000000000001';
+reset role;
+select 'limite gravado pela equipe NEXO (esperado 3): ' || limite_usuarios from public.orgaos where id='10000000-0000-0000-0000-000000000001';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.adicionar_membro('10000000-0000-0000-0000-000000000001','c@x.br','consulta');
+update public.membros set ativo=false where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000d';
+select public.adicionar_membro('10000000-0000-0000-0000-000000000001','c@x.br','consulta');
+update public.membros set ativo=true where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000d';
+update public.membros set ativo=false where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000c';
+update public.membros set ativo=true where orgao_id='10000000-0000-0000-0000-000000000001' and usuario_id='00000000-0000-0000-0000-00000000000d';
+select 'ativos na pref (esperado 3): ' || count(*) from public.membros where orgao_id='10000000-0000-0000-0000-000000000001' and ativo;
+reset role;
+
+\echo '--- GED: memorando sigiloso'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,texto,nivel_acesso,prazo,prioridade)
+  select orgao_id,id,'Apuração preliminar de conduta','Relato confidencial','sigiloso',current_date+5,'urgente'
+  from public.tipos_documento where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='MEM'
+  returning 'insert ... returning do sigiloso pelo autor (esperado t): ' || (id is not null);
+reset role;
+select id as doc_sig from public.documentos where assunto='Apuração preliminar de conduta' \gset
+select 'sigiloso: etapa, setor do autor e responsável (esperado Em elaboração SAD t): '
+  || e.nome || ' ' || s.sigla || ' ' || (d.responsavel_id='00000000-0000-0000-0000-00000000000b')
+  from public.documentos d join public.etapas e on e.id=d.etapa_id join public.setores s on s.id=d.setor_id where d.id=:'doc_sig';
+select 'auditoria do sigiloso sem assunto (esperado f t): ' || bool_or(dados_depois ? 'assunto') || ' ' || bool_and(detalhes ? 'sigiloso')
+  from public.auditoria where registro_id=:'doc_sig';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'admin A não vê o sigiloso (esperado 0 0): ' || (select count(*) from public.documentos where id=:'doc_sig') || ' ' || (select count(*) from public.tramitacoes where documento_id=:'doc_sig');
+select public.tramitar_documento(:'doc_sig', (select id from public.etapas where nome='Em tramitação' and orgao_id='10000000-0000-0000-0000-000000000001'));
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000005","aal":"aal2"}';
+select 'equipe NEXO não vê o sigiloso (esperado 0): ' || count(*) from public.documentos where id=:'doc_sig';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D antes de receber (esperado 0): ' || count(*) from public.documentos where id=:'doc_sig';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select public.tramitar_documento(:'doc_sig', (select id from public.etapas where nome='Em tramitação' and orgao_id='10000000-0000-0000-0000-000000000001'),
+  (select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH'), 'Para análise', '00000000-0000-0000-0000-00000000000c');
+select public.tramitar_documento(:'doc_sig', (select id from public.etapas where nome='Em tramitação' and orgao_id='10000000-0000-0000-0000-000000000001'),
+  (select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH'), 'Para análise', '00000000-0000-0000-0000-00000000000d', current_date+3);
+select 'B continua vendo como autor (esperado 1): ' || count(*) from public.documentos where id=:'doc_sig';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select 'D recebeu: vê, responsável, prazo, autorizado (esperado 1 t t 1): ' || count(*) || ' '
+  || bool_and(responsavel_id='00000000-0000-0000-0000-00000000000d') || ' ' || bool_and(prazo=current_date+3)
+  || ' ' || (select count(*) from public.documento_acessos where documento_id=:'doc_sig')
+  from public.documentos where id=:'doc_sig';
+select public.registrar_leitura(:'doc_sig');
+select public.registrar_leitura(:'doc_sig');
+select 'leitura registrada uma vez (esperado 1): ' || count(*) from public.leituras where documento_id=:'doc_sig';
+insert into public.leituras (documento_id,usuario_id,orgao_id) values (:'doc_sig','00000000-0000-0000-0000-00000000000a','10000000-0000-0000-0000-000000000001');
+update public.documentos set responsavel_id='00000000-0000-0000-0000-00000000000a' where id=:'doc_sig';
+reset role;
+set role anon; set request.jwt.claims = '';
+select 'consulta pública do sigiloso (esperado nulo): ' || coalesce((select public.consultar_protocolo('10000000-0000-0000-0000-000000000001', protocolo)::text from public.documentos where id=:'doc_sig'), 'nulo');
+reset role;
+
+\echo '--- GED: circular com ciência por setor'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto)
+  select orgao_id,id,'Recesso de fim de ano' from public.tipos_documento where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='CIRC';
+select id as doc_circ from public.documentos where assunto='Recesso de fim de ano' \gset
+insert into public.documento_destinos (orgao_id,documento_id,setor_id)
+  select '10000000-0000-0000-0000-000000000001', :'doc_circ', id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla in ('RH','PJ');
+select id as dest_rh from public.documento_destinos d where documento_id=:'doc_circ' and setor_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='RH') \gset
+select id as dest_pj from public.documento_destinos d where documento_id=:'doc_circ' and setor_id=(select id from public.setores where orgao_id='10000000-0000-0000-0000-000000000001' and sigla='PJ') \gset
+select public.dar_ciencia(:'dest_rh');
+update public.documento_destinos set ciente_em=now() where id=:'dest_pj';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+select public.dar_ciencia(:'dest_rh');
+select 'ciência: RH sim, PJ não (esperado t f): ' || (select ciente_por='00000000-0000-0000-0000-00000000000d' from public.documento_destinos where id=:'dest_rh')
+  || ' ' || (select ciente_em is not null from public.documento_destinos where id=:'dest_pj');
+reset role;
+
+\echo '--- GED: modelos'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.modelos_documento (orgao_id,nome,texto) values ('10000000-0000-0000-0000-000000000001','editor tenta','x');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+insert into public.modelos_documento (orgao_id,nome,texto) values ('10000000-0000-0000-0000-000000000001','Modelo do RH','Texto');
+select 'modelos da pref (esperado 6): ' || count(*) from public.modelos_documento;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'C vê modelos e usuários da pref (esperado 0 0): ' || (select count(*) from public.modelos_documento where orgao_id='10000000-0000-0000-0000-000000000001')
+  || ' ' || (select count(*) from public.usuarios_do_orgao('10000000-0000-0000-0000-000000000001'));
+reset role;

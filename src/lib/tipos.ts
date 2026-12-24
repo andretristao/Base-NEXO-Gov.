@@ -21,6 +21,7 @@ export type Orgao = {
   cor_primaria: string;
   dominio: string | null;
   exigir_2fa: boolean;
+  limite_usuarios: number | null;
   ativo: boolean;
 };
 

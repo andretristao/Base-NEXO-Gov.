@@ -2,9 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getOrgaoPorSlug } from "@/lib/dal";
 import { createClient } from "@/lib/supabase/server";
 
-// Baixa um anexo por URL assinada de curta duração. As regras de quem pode
+// Baixa (ou abre, com ?ver=1) um anexo por URL assinada de curta duração. As regras de quem pode
 // ver (membro do órgão ou documento público) ficam no RLS de anexos e do Storage.
-export async function GET(_req: NextRequest, ctx: RouteContext<"/[orgao]/anexos/[id]">) {
+export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/anexos/[id]">) {
   const { orgao: slug, id } = await ctx.params;
   const orgao = await getOrgaoPorSlug(slug);
   if (!orgao) return new NextResponse("Órgão não encontrado.", { status: 404 });
@@ -20,7 +20,8 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/[orgao]/anexos/
 
   const { data } = await supabase.storage
     .from("protocolo")
-    .createSignedUrl(anexo.caminho, 60, { download: anexo.nome_arquivo });
+    // ?ver=1: abre no navegador (prévia em PDF ou imagem) em vez de baixar
+    .createSignedUrl(anexo.caminho, 60, req.nextUrl.searchParams.get("ver") ? undefined : { download: anexo.nome_arquivo });
   if (!data?.signedUrl) return new NextResponse("Arquivo indisponível.", { status: 404 });
 
   return NextResponse.redirect(data.signedUrl);
