@@ -37,7 +37,7 @@ export default async function ImprimirDocumento({ params, searchParams }: PagePr
     doc.criado_por
       ? supabase.from("membros").select("cargo, setor_id").eq("orgao_id", orgao.id).eq("usuario_id", doc.criado_por).maybeSingle()
       : Promise.resolve({ data: null }),
-    supabase.from("documento_destinos").select("setor_id").eq("documento_id", id),
+    supabase.from("documento_destinos").select("setor_id").eq("documento_id", id).eq("origem", "destino"),
   ]);
   const setorAutor = config.setores.find((s) => s.id === lotacao?.setor_id);
   const paraSetores = (destinos ?? [])
