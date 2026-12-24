@@ -12,7 +12,7 @@ export default async function CartaServicos({ params }: PageProps<"/[orgao]/cart
   const { orgao: slug } = await params;
   const orgao = await exigirOrgao(slug);
   const { categorias, publicos, servicos, setores } = await carregarCarta(orgao.id);
-  const visiveis = servicos.filter((s) => s.situacao !== "inativo");
+  const visiveis = servicos.filter((s) => s.situacao !== "inativo" && s.publico_alvo === "todos");
   const ativas = categorias.filter((c) => c.ativo);
   const grupos = [
     ...ativas.map((c) => ({ id: c.id, nome: c.nome, descricao: c.descricao, itens: visiveis.filter((s) => s.categoria_id === c.id) })),

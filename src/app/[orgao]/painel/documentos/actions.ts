@@ -664,3 +664,38 @@ export async function revogarRepresentacaoEquipe(_: EstadoFormulario, dados: For
   revalidatePath(`/${slug}/painel/documentos/${texto(dados, "id")}`);
   return { ok: "Representação revogada." };
 }
+
+// Prorrogação do prazo do e-SIC por até 10 dias, uma vez, com justificativa (LAI art. 11 § 2º).
+export async function prorrogarEsic(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("prorrogar_esic", {
+    p_documento: id, p_dias: Number(texto(dados, "dias")) || 10, p_justificativa: texto(dados, "justificativa"),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  const [a, m, d] = String(data).split("-");
+  return { ok: `Prazo prorrogado até ${d}/${m}/${a}. O requerente foi avisado na Central.` };
+}
+
+// Recebimento de documento ou item físico ligado ao protocolo (req. 189).
+export async function registrarRecebimento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, [...EDITORES]);
+  const id = texto(dados, "id");
+  const descricao = texto(dados, "descricao");
+  const entregue = texto(dados, "entregue_por");
+  if (descricao.length < 3) return { erro: "Descreva o que foi recebido." };
+  if (entregue.length < 3) return { erro: "Informe quem entregou." };
+  const quantidade = Number(texto(dados, "quantidade")) || 1;
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("recebimentos_fisicos").insert({
+    orgao_id: orgao.id, documento_id: id, descricao, quantidade: quantidade > 0 ? quantidade : 1, entregue_por: entregue,
+    entregue_por_documento: texto(dados, "entregue_por_documento") || null, observacao: texto(dados, "observacao") || null,
+  }).select("id, numero").single();
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${id}`);
+  return { ok: `Recebimento nº ${data.numero} registrado. Imprima o comprovante para as assinaturas.` };
+}

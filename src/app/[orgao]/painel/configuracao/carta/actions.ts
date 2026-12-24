@@ -40,6 +40,7 @@ export async function salvarServico(_: EstadoFormulario, dados: FormData): Promi
     palavras_chave: texto(dados, "palavras_chave") || null,
     ordem: Number(texto(dados, "ordem")) || 0,
     situacao: SITUACOES.includes(situacao) ? situacao : "ativo",
+    publico_alvo: texto(dados, "publico_alvo") === "servidores" ? "servidores" : "todos",
     motivo_suspensao: texto(dados, "motivo_suspensao") || null,
   };
   if (!valores.nome) return { erro: "Informe o nome do serviço." };
@@ -79,6 +80,17 @@ export async function salvarCentral(_: EstadoFormulario, dados: FormData): Promi
   if (!count) return { erro: "Nada foi salvo. Confira se a sessão está validada com 2FA." };
   revalidatePath(`/${slug}/painel/configuracao/carta`);
   return { ok: "Configuração da Central salva." };
+}
+
+// e-SIC: fluxo da LAI, tipo, assunto e serviço com prazo de 20 dias corridos (req. 088-091).
+export async function configurarEsic(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("configurar_esic_padrao", { p_orgao: orgao.id });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/configuracao/carta`);
+  return { ok: "e-SIC configurado: serviço na Carta, fluxo da LAI e prazo de 20 dias corridos." };
 }
 
 export async function carregarCartaPadrao(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {

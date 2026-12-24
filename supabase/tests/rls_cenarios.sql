@@ -811,3 +811,60 @@ select 'procurador lista as que recebeu (esperado só recebida): ' || string_agg
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
 select 'outro externo não vê representações alheias (esperado 0): ' || count(*) from public.central_minhas_representacoes(:'P');
 reset role;
+
+-- ===========================================================================
+\echo '--- F3c: e-SIC e requerimento pessoal'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select public.configurar_esic_padrao(:'P');
+select public.configurar_esic_padrao(:'P');
+select 'e-SIC configurado uma vez (esperado 1): ' || count(*) from public.servicos where orgao_id=:'P' and nome like 'Pedido de acesso%';
+select id as sv_esic from public.servicos where orgao_id=:'P' and nome like 'Pedido de acesso%' \gset
+insert into public.servicos (orgao_id,nome,tipo_id,setor_id,publico_alvo,prazo_dias,prazo_uteis) values (:'P','Férias',:'t_req',:'s_rh','servidores',5,true);
+select id as sv_ferias from public.servicos where nome='Férias' \gset
+set role anon; set request.jwt.claims = '';
+select 'anônimo não vê serviço de servidores (esperado 0): ' || count(*) from public.servicos where id=:'sv_ferias';
+select 'anônimo vê o e-SIC (esperado 1): ' || count(*) from public.servicos where id=:'sv_esic';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+\echo '(esperado erro: cidadão pede serviço de servidor)'
+select public.central_abrir_protocolo(:'sv_ferias','Quero férias');
+select (public.central_abrir_protocolo(:'sv_esic','Quero a lista de aposentadorias concedidas em 2025.')->>'id') as prot_esic \gset
+reset role;
+select 'e-SIC com prazo de 20 dias corridos (esperado 20): ' || (pz.vence_em - (d.criado_em at time zone 'America/Sao_Paulo')::date)
+  from public.documentos d join public.documento_prazos pz on pz.documento_id=d.id where d.id=:'prot_esic';
+select 'pedido do e-SIC não é público (esperado restrito): ' || nivel_acesso from public.documentos where id=:'prot_esic';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+insert into public.perfis_externos (orgao_id,usuario_id,nome,documento,email) values (:'P','00000000-0000-0000-0000-00000000000d','Débora Servidora','39053344705','d@x.br');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal1"}';
+select (public.central_abrir_protocolo(:'sv_ferias','Requeiro 30 dias de férias a partir de 02/02/2027.')->>'id') as prot_fer \gset
+reset role;
+select 'requerimento pessoal restrito e no RH (esperado restrito RH): ' || d.nivel_acesso || ' ' || s.sigla
+  from public.documentos d join public.setores s on s.id=d.setor_id where d.id=:'prot_fer';
+select 'servidora é a requerente, sem setor de origem (esperado t): ' || (requerente_id='00000000-0000-0000-0000-00000000000d' and setor_origem_id is null) from public.documentos where id=:'prot_fer';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'servidor de outro setor não vê o requerimento (esperado 0): ' || count(*) from public.documentos where id=:'prot_fer';
+\echo '(esperado erro: prorrogar pedido que não é e-SIC)'
+select public.prorrogar_esic(:'prot_fer', 5, 'Justificativa qualquer longa');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+\echo '(esperado erro: prorrogação de 15 dias)'
+select public.prorrogar_esic(:'prot_esic', 15, 'Informação em arquivo externo');
+\echo '(esperado erro: justificativa curta)'
+select public.prorrogar_esic(:'prot_esic', 10, 'curta');
+select 'prorrogou 10 dias (esperado 30): ' || (public.prorrogar_esic(:'prot_esic', 10, 'A informação está no arquivo físico e exige levantamento.') - (now() at time zone 'America/Sao_Paulo')::date);
+\echo '(esperado erro: segunda prorrogação)'
+select public.prorrogar_esic(:'prot_esic', 5, 'Mais uma vez, por favor');
+select 'requerente avisado da prorrogação (esperado 1): ' || count(*) from public.documento_interacoes where documento_id=:'prot_esic' and texto like 'O prazo de resposta foi prorrogado%';
+insert into public.recebimentos_fisicos (orgao_id,documento_id,descricao,quantidade,entregue_por,entregue_por_documento)
+  values (:'P',:'prot_esic','Cópia autenticada de certidão',2,'Carlos Cidadão','529.982.247-25');
+insert into public.recebimentos_fisicos (orgao_id,documento_id,descricao,entregue_por) values (:'P',:'prot_esic','Pen drive com planilhas','Carlos Cidadão');
+select 'recebimentos numerados (esperado 1,2): ' || string_agg(numero::text, ',' order by numero) from public.recebimentos_fisicos where documento_id=:'prot_esic';
+select 'recebimento no histórico (esperado 2): ' || count(*) from public.tramitacoes where documento_id=:'prot_esic' and tipo='recebimento';
+\echo '(esperado erro: alterar recebimento)'
+update public.recebimentos_fisicos set quantidade=9 where documento_id=:'prot_esic';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select 'requerente vê os recebimentos e a prorrogação (esperado 2 1): ' || (select count(*) from public.recebimentos_fisicos where documento_id=:'prot_esic') || ' ' || (select count(*) from public.esic_prorrogacoes where documento_id=:'prot_esic');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal1"}';
+select 'outro externo não vê recebimentos (esperado 0): ' || count(*) from public.recebimentos_fisicos;
+set role anon; set request.jwt.claims = '';
+select 'estatística pública do e-SIC (esperado 1 Em andamento 1): ' || sum(total) || ' ' || max(situacao) || ' ' || sum(prorrogados) from public.esic_estatisticas(:'P');
+select 'estatística não tem pedidos de outros tipos (esperado 0): ' || count(*) from public.esic_estatisticas(:'P') where assunto <> 'Acesso à informação';
+reset role;

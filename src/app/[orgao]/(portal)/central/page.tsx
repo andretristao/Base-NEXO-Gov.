@@ -25,7 +25,7 @@ export default async function Central({ params, searchParams }: PageProps<"/[org
     carregarCarta(orgao.id),
     carregarUsuarioCentral(orgao.id),
   ]);
-  const visiveis = servicos.filter((s) => s.situacao !== "inativo");
+  const visiveis = servicos.filter((s) => s.situacao !== "inativo" && s.publico_alvo === "todos");
   const nomeSetor = new Map(setores.map((s) => [s.id, s.nome]));
   const termo = normalizar(q);
   const encontrados = visiveis.filter((s) =>
