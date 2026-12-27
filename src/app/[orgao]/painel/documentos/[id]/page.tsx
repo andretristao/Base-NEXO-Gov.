@@ -15,7 +15,8 @@ import { carregarAssuntos, carregarConfiguracao, carregarResultados, carregarEti
 import { createClient } from "@/lib/supabase/server";
 import {
   alterarPrazo, alternarSilencio, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, enviarAnexo, excluirDocumento,
-  removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento,
+  removerAnexo, retirarEtiqueta, revogarAcesso, salvarDocumento, tramitarDocumento, avaliarAnexo, moverAnexo, registrarNota,
+  vincularDocumento, desvincularDocumento,
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
 import { AssinaturasDocumento, type AssinaturaFeita, type PedidoAssinatura, type VersaoPdf } from "./AssinaturasDocumento";
@@ -26,12 +27,17 @@ import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvol
 import type { FormaAbertura, PerfilExterno } from "@/lib/central";
 import { FormularioDocumento } from "./FormularioDocumento";
 import { CamposTramitar } from "./CamposTramitar";
+import { ArquivosOrdenaveis } from "@/components/ArquivosOrdenaveis";
+import { VinculosDocumento } from "./VinculosDocumento";
+import { GENEROS as GENEROS_ARVORE } from "@/lib/pdf/arvore-generos";
 import { carregarFormulario, carregarPreenchidos } from "@/lib/formularios-dados";
 
 export const metadata: Metadata = { title: "Documento" };
 
-export default async function Documento({ params }: PageProps<"/[orgao]/painel/documentos/[id]">) {
+export default async function Documento({ params, searchParams }: PageProps<"/[orgao]/painel/documentos/[id]">) {
   const { orgao: slug, id } = await params;
+  const busca = await searchParams;
+  const termoVinculo = typeof busca.vincular === "string" ? busca.vincular : "";
   const { orgao, papel, usuario } = await exigirAcessoOrgao(slug);
   const supabase = await createClient();
 
@@ -45,7 +51,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       supabase.from("tramitacoes")
         .select("id, numero, tipo, etapa_nome, setor_nome, despacho, usuario_id, usuario_destino_nome, prazo, criado_em, setor_usuario_nome")
         .eq("documento_id", id).order("id"),
-      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id, interacao_id, externo").eq("documento_id", id).order("criado_em"),
+      supabase.from("anexos").select("id, nome_arquivo, tamanho, tipo_mime, criado_em, tramitacao_id, interacao_id, externo, ordem, situacao, avaliacao_motivo, avaliado_por, avaliado_em")
+        .eq("documento_id", id).order("ordem").order("criado_em"),
       supabase.from("documento_destinos").select("id, setor_id, ciente_em, ciente_por").eq("documento_id", id),
       supabase.from("documento_acessos").select("usuario_id, criado_em").eq("documento_id", id),
       supabase.from("leituras").select("usuario_id, primeira_em, ultima_em").eq("documento_id", id).order("primeira_em"),
@@ -123,6 +130,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
     ...(leituras ?? []).map((l) => l.usuario_id),
     ...(prazos ?? []).flatMap((p) => [p.responsavel_id, p.concluido_por, p.criado_por]),
     doc.encerrado_por,
+    ...(anexos ?? []).map((a) => a.avaliado_por),
   ].filter(Boolean))] as string[];
   const { data: pessoas } = ids.length
     ? await supabase.from("usuarios").select("id, nome, email").in("id", ids)
@@ -173,6 +181,7 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         {doc.informativa && <span className="rounded border border-borda px-2 text-sm">Meramente informativa</span>}
         <span className="ml-auto flex flex-wrap gap-4">
           <a href={`/${slug}/pdf/documento/${doc.id}`}>PDF/A</a>
+          <a href="#arvore">Árvore do processo</a>
           <Link href={`/${slug}/imprimir/documento/${doc.id}`}>Imprimir</Link>
           <Link href={`/${slug}/imprimir/documento/${doc.id}?folha=rosto`}>Folha de rosto</Link>
         </span>
@@ -276,14 +285,46 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
 
       <section aria-labelledby="titulo-anexos" className="mt-8">
         <h2 id="titulo-anexos" className="text-xl font-semibold">Anexos</h2>
+        {(anexos ?? []).length > 0 && (
+          <p className="mt-1">
+            <a href={`/${slug}/painel/documentos/${doc.id}/anexos.zip`}>Baixar todos os anexos (ZIP, {(anexos ?? []).length} arquivo(s))</a>
+          </p>
+        )}
         {anexosSoltos.length ? (
-          <ul className="mt-3 space-y-2">
-            {anexosSoltos.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-3">
-                <a href={`/${slug}/anexos/${a.id}`}>{a.nome_arquivo}</a>
-                <span className="text-sm text-texto-suave">{formatarTamanho(a.tamanho)}</span>
+          <ol className="mt-3 space-y-3">
+            {anexosSoltos.map((a, i) => (
+              <li key={a.id} className="rounded border border-borda p-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm text-texto-suave">{i + 1}.</span>
+                  <a href={`/${slug}/anexos/${a.id}`}>{a.nome_arquivo}</a>
+                  <span className="text-sm text-texto-suave">{formatarTamanho(a.tamanho)}{a.externo ? " · enviado pelo requerente" : ""}</span>
+                  <span className={`rounded border px-2 text-sm font-semibold ${a.situacao === "reprovado" ? "border-erro text-erro" : a.situacao === "aprovado" ? "border-sucesso text-sucesso" : "border-borda"}`}>
+                    {rotuloSituacaoAnexo[a.situacao as keyof typeof rotuloSituacaoAnexo] ?? a.situacao}
+                  </span>
+                  {podeEditar && anexosSoltos.length > 1 && (
+                    <span className="flex gap-2">
+                      {(["subir", "descer"] as const).map((direcao) => (
+                        (direcao === "subir" ? i > 0 : i < anexosSoltos.length - 1) && (
+                          <Formulario key={direcao} acao={moverAnexo} classeBotao="underline" className="inline"
+                            botao={<>{direcao === "subir" ? "Subir" : "Descer"}<span className="sr-only"> {a.nome_arquivo}</span></>}>
+                            {ocultos}
+                            <input type="hidden" name="anexo" value={a.id} />
+                            <input type="hidden" name="direcao" value={direcao} />
+                            {anexosSoltos.map((x) => <input key={x.id} type="hidden" name="ordem" value={x.id} />)}
+                          </Formulario>
+                        )
+                      ))}
+                    </span>
+                  )}
+                </div>
+                {a.situacao !== "pendente" && (
+                  <p className="mt-1 text-sm">
+                    {a.situacao === "aprovado" ? "Aprovado" : "Reprovado"} por {a.avaliado_por ? nomes.get(a.avaliado_por) ?? "—" : "—"}
+                    {a.avaliado_em ? ` em ${formatarDataHora(a.avaliado_em)}` : ""}{a.avaliacao_motivo ? `. Motivo: ${a.avaliacao_motivo}` : ""}
+                  </p>
+                )}
                 {(a.tipo_mime === "application/pdf" || a.tipo_mime?.startsWith("image/")) && (
-                  <details className="w-full">
+                  <details className="mt-1 w-full">
                     <summary className="cursor-pointer underline">Visualizar<span className="sr-only"> {a.nome_arquivo}</span></summary>
                     {a.tipo_mime === "application/pdf" ? (
                       <iframe src={`/${slug}/anexos/${a.id}?ver=1`} title={`Prévia de ${a.nome_arquivo}`}
@@ -295,22 +336,48 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
                     )}
                   </details>
                 )}
+                {podeEditar && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer underline">Avaliar<span className="sr-only"> {a.nome_arquivo}</span></summary>
+                    <div className="mt-2 flex flex-wrap items-end gap-4">
+                      <Formulario acao={avaliarAnexo} botao={<>Aprovar<span className="sr-only"> {a.nome_arquivo}</span></>} className="">
+                        {ocultos}
+                        <input type="hidden" name="anexo" value={a.id} />
+                        <input type="hidden" name="situacao" value="aprovado" />
+                      </Formulario>
+                      <Formulario acao={avaliarAnexo} botao={<>Reprovar<span className="sr-only"> {a.nome_arquivo}</span></>}
+                        className="flex flex-wrap items-end gap-2">
+                        {ocultos}
+                        <input type="hidden" name="anexo" value={a.id} />
+                        <input type="hidden" name="situacao" value="reprovado" />
+                        <Campo id={`motivo-${a.id}`} name="motivo" rotulo="Motivo da reprovação" required minLength={3} maxLength={1000} />
+                      </Formulario>
+                      {a.situacao !== "pendente" && (
+                        <Formulario acao={avaliarAnexo} botao={<>Voltar a pendente<span className="sr-only"> {a.nome_arquivo}</span></>} classeBotao="underline" className="">
+                          {ocultos}
+                          <input type="hidden" name="anexo" value={a.id} />
+                          <input type="hidden" name="situacao" value="pendente" />
+                        </Formulario>
+                      )}
+                    </div>
+                  </details>
+                )}
                 {podeEditar && emTramitacao && (
                   <Formulario acao={removerAnexo} botao={<>Remover<span className="sr-only"> {a.nome_arquivo}</span></>}
-                    classeBotao="text-erro underline" className="flex items-center gap-2">
+                    classeBotao="text-erro underline" className="mt-1 flex items-center gap-2">
                     <input type="hidden" name="orgao" value={slug} />
                     <input type="hidden" name="anexo" value={a.id} />
                   </Formulario>
                 )}
               </li>
             ))}
-          </ul>
+          </ol>
         ) : <p className="mt-2 text-texto-suave">Nenhum anexo.</p>}
         {podeEditar && emTramitacao && (
           <Formulario acao={enviarAnexo} botao="Anexar" className="mt-4 max-w-xl space-y-3">
             {ocultos}
-            <Campo id="arquivo" rotulo="Arquivos" type="file" multiple ajuda="Um ou mais arquivos (PDF, imagem ou documento), até 4 MB cada." required
-              accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" />
+            <ArquivosOrdenaveis id="arquivo" rotulo="Arquivos" required accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods"
+              ajuda="Um ou mais arquivos (PDF, imagem ou documento), até 4 MB cada. Com mais de um, ajuste a ordem antes de anexar." />
           </Formulario>
         )}
       </section>
@@ -458,8 +525,8 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
                 prazoDias: e.prazo_dias ?? null, prazoUteis: e.prazo_uteis ?? true,
                 despacho: e.modelo_id ? textoModelo.get(e.modelo_id) ?? null : null,
               }))} />
-            <Campo id="arquivo-despacho" name="arquivo" rotulo="Anexos do despacho (opcional)" type="file" multiple
-              accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" ajuda="Ficam ligados a esta movimentação no histórico. Até 4 MB cada." />
+            <ArquivosOrdenaveis id="arquivo-despacho" rotulo="Anexos do despacho (opcional)" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods"
+              ajuda="Ficam ligados a esta movimentação no histórico, na ordem da lista. Até 4 MB cada." />
           </Formulario>
         </section>
       )}
@@ -542,8 +609,40 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
         </section>
       )}
 
+      <section id="arvore" aria-labelledby="titulo-arvore" className="mt-8">
+        <h2 id="titulo-arvore" className="text-xl font-semibold">Árvore do processo</h2>
+        <p className="mt-1 max-w-3xl text-texto-suave">
+          PDF único, paginado e em ordem cronológica, com o documento (na versão assinada, quando houver), despachos, manifestações,
+          anexos, notas e referências. Arquivos que não viram PDF ficam listados com o link do original.
+        </p>
+        <form method="get" action={`/${slug}/pdf/processo/${doc.id}`} target="_blank" className="mt-3 max-w-3xl space-y-3">
+          <fieldset>
+            <legend className="font-semibold">Gêneros incluídos</legend>
+            <div className="mt-1 grid gap-1 sm:grid-cols-2">
+              {Object.entries(GENEROS_ARVORE).map(([valor, rotulo]) => (
+                <label key={valor} className="flex items-center gap-2"><input type="checkbox" name="genero" value={valor} defaultChecked /> {rotulo}</label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex items-center gap-2"><input type="checkbox" name="comprimido" value="1" /> Versão comprimida (imagens reduzidas, arquivo menor)</label>
+          <button type="submit" className="rounded border border-borda px-4 py-2 font-semibold">Gerar árvore em PDF</button>
+        </form>
+      </section>
+
+      <VinculosDocumento slug={slug} orgaoId={orgao.id} documentoId={doc.id} tipos={config.tipos} podeEditar={podeEditar} termo={termoVinculo} />
+
       <section aria-labelledby="titulo-historico" className="mt-8">
         <h2 id="titulo-historico" className="text-xl font-semibold">Histórico de tramitação</h2>
+        {podeEditar && (
+          <details className="mt-2">
+            <summary className="cursor-pointer underline">Registrar nota interna</summary>
+            <Formulario acao={registrarNota} botao="Registrar nota" className="mt-2 max-w-2xl space-y-3">
+              {ocultos}
+              <CampoTexto id="nota" rotulo="Nota interna" rows={3} required minLength={2}
+                ajuda="Fica no histórico e na árvore do processo, sem tramitar. Não aparece na consulta pública nem para o requerente." />
+            </Formulario>
+          </details>
+        )}
         <div className="mt-3 overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <caption className="sr-only">Movimentações do documento {titulo}, da mais antiga para a mais recente</caption>
@@ -635,3 +734,5 @@ function diasDesde(quando: string) {
   const dias = Math.floor((Date.now() - new Date(quando).getTime()) / 86_400_000);
   return dias <= 0 ? "hoje" : dias === 1 ? "há 1 dia" : `há ${dias} dias`;
 }
+
+const rotuloSituacaoAnexo = { pendente: "Pendente de avaliação", aprovado: "Aprovado", reprovado: "Reprovado" } as const;

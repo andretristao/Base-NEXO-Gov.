@@ -3,7 +3,7 @@ import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
 import { SeletorSetor, SeletorSetores } from "@/components/SeletorSetores";
 import { EditorTexto } from "@/components/EditorTexto";
 import { exigirAcessoOrgao } from "@/lib/dal";
-import { arvoreSetores, formatarDataExtenso, preencherModelo, rotuloCategoria, rotuloNivel } from "@/lib/protocolo";
+import { arvoreSetores, formatarDataExtenso, identificacao, preencherModelo, rotuloCategoria, rotuloNivel } from "@/lib/protocolo";
 import { carregarConfiguracao, carregarLotacao, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import { criarDocumento } from "../actions";
@@ -64,6 +64,17 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
   const porAssunto = Object.fromEntries((assuntos ?? []).filter((a) => a.formulario_id && mapaFormularios[a.formulario_id]).map((a) => [a.id, a.formulario_id as string]));
   const { data: perfilUsuario } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
 
+  // Documento complementar (?origem=id): aproveita os dados do processo de origem (req. 096).
+  const { data: origem } = ler("origem")
+    ? await supabase.from("documentos").select("id, protocolo, numero, ano, identificador, assunto, interessado, assunto_id, tipo_id")
+        .eq("id", ler("origem")).eq("orgao_id", orgao.id).maybeSingle()
+    : { data: null };
+  const tipoOrigem = origem ? config.tipos.find((t) => t.id === origem.tipo_id) : undefined;
+  const rotuloOrigem = origem ? `${identificacao(tipoOrigem?.sigla ?? "", origem.numero, origem.ano, origem.identificador)} (protocolo ${origem.protocolo})` : "";
+  const textoOrigem = origem
+    ? `<p>Referência: ${escaparHtml(rotuloOrigem)}${origem.interessado ? `. Interessado: ${escaparHtml(origem.interessado)}` : ""}. Assunto: ${escaparHtml(origem.assunto)}.</p><p></p>`
+    : "";
+
   const meuSetor = config.setores.find((s) => s.id === lotacao.setor_id);
   const valores = {
     orgao: orgao.nome,
@@ -72,7 +83,10 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
     usuario: usuario.nome,
     cargo: lotacao.cargo ?? "",
     setor: meuSetor?.nome ?? "",
-    assunto: modelo?.assunto ?? "",
+    assunto: modelo?.assunto || origem?.assunto || "",
+    processo: rotuloOrigem,
+    protocolo: origem?.protocolo ?? "",
+    interessado: origem?.interessado ?? "",
   };
 
   const setoresAtivos = arvoreSetores(config.setores.filter((s) => s.ativo));
@@ -92,12 +106,20 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
         O número de protocolo e o número do documento (por tipo e ano) são gerados ao salvar.
       </p>
 
+      {origem && (
+        <p className="mt-4 rounded border border-borda bg-fundo-suave p-3">
+          Documento complementar de <strong>{rotuloOrigem}</strong>. Assunto, interessado e classificação vêm do processo, e o novo
+          documento fica ligado ao histórico dele. Nos modelos, use {"{processo}"}, {"{protocolo}"} e {"{interessado}"}.
+        </p>
+      )}
+
       <form method="get" className="mt-6 grid max-w-3xl items-end gap-3 rounded border border-borda p-4 sm:grid-cols-[1fr_1fr_auto]">
         <CampoSelecao id="tipo" rotulo="1. Tipo de documento" opcoes={opcoesTipo} vazio="Escolha o tipo"
           defaultValue={tipo?.id ?? ""} required />
         <CampoSelecao id="modelo" rotulo="Modelo de texto (opcional)" vazio={tipo ? "Sem modelo" : "Escolha o tipo antes"}
           defaultValue={modelo?.id ?? ""} opcoes={(modelos ?? []).map((m) => ({ valor: m.id, rotulo: m.nome }))} />
         {rascunho && <input type="hidden" name="rascunho" value={rascunho.id} />}
+        {origem && <input type="hidden" name="origem" value={origem.id} />}
         <button type="submit" className="rounded border border-borda px-4 py-2 font-semibold">Continuar</button>
       </form>
 
@@ -106,14 +128,15 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
           className="mt-6 max-w-4xl space-y-4">
           <input type="hidden" name="orgao" value={slug} />
           <input type="hidden" name="tipo_id" value={tipo.id} />
+          {origem && <input type="hidden" name="origem_id" value={origem.id} />}
           <h2 className="text-xl font-semibold">2. {tipo.nome}</h2>
           <AutoSalvar slug={slug} tipoId={tipo.id} rascunhoInicial={rascunho?.id} versaoInicial={rascunho?.versao}
             compartilhadoInicial={rascunho?.compartilhado} bloqueadoPor={bloqueadoPor} />
           <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
             <Campo id="assunto" rotulo="Assunto" required maxLength={500}
-              defaultValue={r("assunto") ?? modelo?.assunto ?? ""} key={`a-${modelo?.id}`} />
+              defaultValue={r("assunto") ?? (modelo?.assunto || origem?.assunto || "")} key={`a-${modelo?.id}`} />
             <CampoSelecao id="assunto_id" rotulo="Classificação do assunto" vazio="Sem classificação"
-              defaultValue={r("assunto_id") ?? ""}
+              defaultValue={r("assunto_id") ?? origem?.assunto_id ?? ""}
               opcoes={(assuntos ?? []).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
           </div>
 
@@ -126,7 +149,7 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
             <Campo id="destinatario" rotulo="Destinatário externo" defaultValue={r("destinatario")}
               ajuda="Nome, cargo e órgão ou empresa. Ex.: Sr. João Silva, Diretor da Escola Estadual X." />
           )}
-          <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." defaultValue={r("interessado")} />
+          <Campo id="interessado" rotulo="Interessado (opcional)" ajuda="Pessoa ou entidade a quem o assunto se refere." defaultValue={r("interessado") ?? origem?.interessado ?? ""} />
           <Campo id="requerente_documento" rotulo="CPF/CNPJ do requerente externo (opcional)" inputMode="numeric"
             ajuda="Atendimento no balcão, telefone ou carta: o protocolo fica no cadastro da pessoa na Central e ela acompanha por lá." />
 
@@ -186,9 +209,13 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
 
           <EditorTexto nome="texto" rotulo="Texto" key={`t-${modelo?.id}-${rascunho?.id}`}
             ajuda="Use a barra para formatar. O corretor ortográfico do navegador sublinha palavras com erro."
-            valorInicial={r("texto") ?? (modelo ? preencherModelo(modelo.texto, valores) : "")} />
+            valorInicial={r("texto") ?? (modelo ? preencherModelo(modelo.texto, valores) : textoOrigem)} />
         </Formulario>
       )}
     </>
   );
+}
+
+function escaparHtml(t: string) {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
