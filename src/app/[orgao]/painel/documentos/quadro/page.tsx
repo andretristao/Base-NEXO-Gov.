@@ -8,7 +8,7 @@ import { QuadroTramitacao, type CartaoQuadro } from "./QuadroTramitacao";
 
 export const metadata: Metadata = { title: "Quadro de tramitação" };
 
-const COLUNAS = "id, protocolo, numero, ano, assunto, tipo_id, etapa_id, setor_id, atualizado_em, publicado_em, arquivado_em";
+const COLUNAS = "id, protocolo, numero, ano, identificador, assunto, tipo_id, etapa_id, setor_id, atualizado_em, publicado_em, arquivado_em";
 
 export default async function Quadro({ params, searchParams }: PageProps<"/[orgao]/painel/documentos/quadro">) {
   const { orgao: slug } = await params;
@@ -28,30 +28,27 @@ export default async function Quadro({ params, searchParams }: PageProps<"/[orga
 
   // Abertos por fluxo: mostra nas abas e escolhe o fluxo mais movimentado quando nenhum foi pedido.
   const supabase = await createClient();
-  const { data: emAndamento } = await supabase.from("documentos").select("tipo_id").eq("orgao_id", orgao.id)
+  const { data: emAndamento } = await supabase.from("documentos").select("tipo_id, fluxo_id").eq("orgao_id", orgao.id)
     .is("publicado_em", null).is("arquivado_em", null).limit(2000);
   const fluxoDoTipo = new Map(config.tipos.map((t) => [t.id, t.fluxo_id]));
   const abertosPorFluxo = new Map<string, number>();
   for (const d of emAndamento ?? []) {
-    const f = fluxoDoTipo.get(d.tipo_id);
+    const f = d.fluxo_id ?? fluxoDoTipo.get(d.tipo_id);
     if (f) abertosPorFluxo.set(f, (abertosPorFluxo.get(f) ?? 0) + 1);
   }
   const maisMovimentado = [...config.fluxos].sort((a, b) => (abertosPorFluxo.get(b.id) ?? 0) - (abertosPorFluxo.get(a.id) ?? 0))[0];
   const fluxo = config.fluxos.find((f) => f.id === pedido) ?? maisMovimentado;
   const etapas = config.etapas.filter((e) => e.fluxo_id === fluxo.id);
   const tipos = new Map(config.tipos.map((t) => [t.id, t]));
-  const idsTipos = config.tipos.filter((t) => t.fluxo_id === fluxo.id).map((t) => t.id);
   const setores = new Map(config.setores.map((s) => [s.id, s]));
 
-  const [abertos, finalizados] = idsTipos.length
-    ? await Promise.all([
-        supabase.from("documentos").select(COLUNAS).eq("orgao_id", orgao.id).in("tipo_id", idsTipos)
+  const [abertos, finalizados] = await Promise.all([
+        supabase.from("documentos").select(COLUNAS).eq("orgao_id", orgao.id).eq("fluxo_id", fluxo.id)
           .is("publicado_em", null).is("arquivado_em", null).order("atualizado_em").limit(500),
         // concluídos e arquivados: só os mais recentes, para o quadro não crescer sem fim
-        supabase.from("documentos").select(COLUNAS).eq("orgao_id", orgao.id).in("tipo_id", idsTipos)
+        supabase.from("documentos").select(COLUNAS).eq("orgao_id", orgao.id).eq("fluxo_id", fluxo.id)
           .or("publicado_em.not.is.null,arquivado_em.not.is.null").order("atualizado_em", { ascending: false }).limit(30),
-      ])
-    : [{ data: [] }, { data: [] }];
+  ]);
 
   const cartoes: CartaoQuadro[] = [...(abertos.data ?? []), ...(finalizados.data ?? [])].map((d) => {
     const t = tipos.get(d.tipo_id);
@@ -59,7 +56,7 @@ export default async function Quadro({ params, searchParams }: PageProps<"/[orga
       id: d.id,
       etapa_id: d.etapa_id,
       protocolo: d.protocolo,
-      titulo: t ? identificacao(t.sigla, d.numero, d.ano) : d.protocolo,
+      titulo: t ? identificacao(t.sigla, d.numero, d.ano, d.identificador) : d.protocolo,
       assunto: d.assunto,
       setor: d.setor_id ? setores.get(d.setor_id)?.sigla ?? null : null,
       parado: tempoDecorrido(d.atualizado_em),

@@ -57,12 +57,16 @@ alter table public.documento_destinos add constraint documento_destinos_origem_c
   check (origem in ('destino', 'encaminhamento', 'etapa'));
 
 -- documentos existentes: fluxo do tipo e entrada na etapa atual
-select set_config('nexo.tramitando', 'sim', true);
-update public.documentos d set fluxo_id = t.fluxo_id from public.tipos_documento t where t.id = d.tipo_id and d.fluxo_id is null;
-update public.documentos d set etapa_desde = coalesce(
-  (select max(m.criado_em) from public.tramitacoes m where m.documento_id = d.id and m.etapa_destino_id = d.etapa_id), d.criado_em)
-where d.etapa_desde is null;
-select set_config('nexo.tramitando', '', true);
+do $$
+begin
+  perform set_config('nexo.tramitando', 'sim', true);
+  update public.documentos d set fluxo_id = t.fluxo_id from public.tipos_documento t where t.id = d.tipo_id and d.fluxo_id is null;
+  update public.documentos d set etapa_desde = coalesce(
+    (select max(m.criado_em) from public.tramitacoes m where m.documento_id = d.id and m.etapa_destino_id = d.etapa_id), d.criado_em)
+  where d.etapa_desde is null;
+  perform set_config('nexo.tramitando', '', true);
+end;
+$$;
 
 -- Etapas e setores citados nas listas precisam ser do mesmo órgão (e as de retorno, do mesmo fluxo).
 create function public.conferir_etapa()

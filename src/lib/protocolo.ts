@@ -20,7 +20,7 @@ export type Setor = {
   ramal: string | null;
   email: string | null;
 };
-export type Fluxo = { id: string; nome: string; descricao: string | null };
+export type Fluxo = { id: string; nome: string; descricao: string | null; sequencial?: boolean };
 export type Etapa = {
   id: string;
   fluxo_id: string;
@@ -28,6 +28,23 @@ export type Etapa = {
   ordem: number;
   natureza: NaturezaEtapa;
   setor_id: string | null;
+  obrigatoria?: boolean;
+  retornos?: string[];
+  setores_recebem?: string[];
+  setores_avancam?: string[];
+  escolher_setor?: boolean;
+  modelo_id?: string | null;
+  prazo_dias?: number | null;
+  prazo_uteis?: boolean;
+  pede_resultado?: boolean;
+};
+
+export type SentidoResultado = "favoravel" | "desfavoravel" | "neutro";
+export type ResultadoProcesso = { id: string; nome: string; sentido: SentidoResultado; ordem: number; ativo: boolean };
+export const rotuloSentido: Record<SentidoResultado, string> = {
+  favoravel: "Favorável (ex.: deferido)",
+  desfavoravel: "Desfavorável (ex.: indeferido)",
+  neutro: "Neutro (ex.: cancelado)",
 };
 export type TipoDocumento = {
   id: string;
@@ -42,6 +59,7 @@ export type TipoDocumento = {
   numeracao: "tipo" | "geral" | "assunto" | "manual";
   setores_emissores: string[] | null;
   formulario_id?: string | null;
+  mascara?: string | null;
 };
 
 export const rotuloNumeracao: Record<TipoDocumento["numeracao"], string> = {
@@ -110,8 +128,9 @@ export const rotuloResultado: Record<ResultadoPauta, string> = {
 };
 
 // "PL nº 12/2026"
-export function identificacao(sigla: string, numero: number, ano: number) {
-  return `${sigla} nº ${numero}/${ano}`;
+// Número do documento: a máscara do tipo, quando gravada na abertura, ou "SIGLA nº N/ANO".
+export function identificacao(sigla: string, numero: number, ano: number, identificador?: string | null) {
+  return identificador || `${sigla} nº ${numero}/${ano}`;
 }
 
 // "3ª Sessão Ordinária de 2026"

@@ -46,7 +46,7 @@ export default async function ImprimirDocumento({ params, searchParams }: PagePr
     .join("; ");
   const url = doc.codigo_verificador ? await urlVerificacao(doc.codigo_verificador) : null;
   const qr = url ? await qrCodeSvg(url) : null;
-  const titulo = `${tipo.nome} ${identificacao(tipo.sigla, doc.numero, doc.ano).replace(`${tipo.sigla} `, "")}`;
+  const titulo = `${tipo.nome} ${identificacao(tipo.sigla, doc.numero, doc.ano, doc.identificador).replace(`${tipo.sigla} `, "")}`;
   const verificacao = url && qr && (
     <div className="flex items-center gap-3">
       <span className="block h-24 w-24 shrink-0" role="img" aria-label={`QR Code para verificar a autenticidade em ${url}`}
@@ -126,7 +126,7 @@ export default async function ImprimirDocumento({ params, searchParams }: PagePr
           </div>
         </header>
 
-        <h1 className="mt-8 text-xl font-bold uppercase">{tipo.nome} {identificacao(tipo.sigla, doc.numero, doc.ano).replace(`${tipo.sigla} `, "")}</h1>
+        <h1 className="mt-8 text-xl font-bold uppercase">{tipo.nome} {identificacao(tipo.sigla, doc.numero, doc.ano, doc.identificador).replace(`${tipo.sigla} `, "")}</h1>
         <p className="mt-1">{orgao.municipio}/{orgao.uf}, {formatarDataExtenso(doc.criado_em)}.</p>
 
         <dl className="mt-6 space-y-1">

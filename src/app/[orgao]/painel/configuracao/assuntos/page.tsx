@@ -15,7 +15,28 @@ export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/co
   const opcoesFormulario = formularios.map((f) => ({ valor: f.id, rotulo: f.ativo ? f.nome : `${f.nome} (inativo)` }));
   const opcoesSetor = arvoreSetores(config.setores.filter((s) => s.ativo))
     .map((s) => ({ valor: s.id, rotulo: `${"— ".repeat(s.nivel)}${s.nome} (${s.sigla})` }));
+  const opcoesFluxo = config.fluxos.map((f) => ({ valor: f.id, rotulo: f.nome }));
+  const setoresAtivos = arvoreSetores(config.setores.filter((s) => s.ativo));
   const arvore = arvoreSetores(assuntos);
+  const fluxoEAbertura = (prefixo: string, fluxo?: string | null, abertura?: string[] | null) => (
+    <>
+      <CampoSelecao id={`${prefixo}fluxo`} name="fluxo_id" rotulo="Fluxo próprio" vazio="O do tipo de documento" opcoes={opcoesFluxo} defaultValue={fluxo ?? ""}
+        ajuda="Com fluxo próprio, o processo começa no setor responsável do assunto." />
+      <details className="col-span-full">
+        <summary className="cursor-pointer">Setores que podem abrir: {abertura?.length ? `${abertura.length} setor(es)` : "todos"}</summary>
+        <fieldset className="mt-2">
+          <legend className="text-sm text-texto-suave">Sem nenhum marcado, qualquer setor abre. A administração sempre abre, e a Central segue a Carta de Serviços.</legend>
+          <div className="mt-1 grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
+            {setoresAtivos.map((s) => (
+              <label key={s.id} className="flex items-center gap-2">
+                <input type="checkbox" name="setores_abertura" value={s.id} defaultChecked={abertura?.includes(s.id)} /> {s.nome} ({s.sigla})
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </details>
+    </>
+  );
   // até três níveis: assunto principal > grupo > assunto
   const opcoesPai = (excluir?: string) => arvore.filter((a) => a.id !== excluir && a.nivel < 2).map((a) => ({ valor: a.id, rotulo: `${"— ".repeat(a.nivel)}${a.nome}` }));
   const ocultos = (tabela = "assuntos") => <><input type="hidden" name="orgao" value={slug} /><input type="hidden" name="tabela" value={tabela} /></>;
@@ -46,6 +67,7 @@ export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/co
                 <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="prazo_uteis" defaultChecked={a.prazo_uteis} /> Dias úteis</label>
                 <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="ativo" defaultChecked={a.ativo} /> Ativo</label>
                 <input type="hidden" name="descricao" value={a.descricao ?? ""} />
+                {fluxoEAbertura(`${a.id}-`, a.fluxo_id, a.setores_abertura)}
               </Formulario>
 
               <details className="mt-3">
@@ -103,6 +125,7 @@ export default async function Assuntos({ params }: PageProps<"/[orgao]/painel/co
         <CampoSelecao id="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} />
         <Campo id="prazo_dias" rotulo="Prazo (dias)" type="number" min={1} />
         <label className="flex items-center gap-2 pb-2"><input type="checkbox" name="prazo_uteis" defaultChecked /> Dias úteis</label>
+        {fluxoEAbertura("novo-")}
       </Formulario>
     </>
   );

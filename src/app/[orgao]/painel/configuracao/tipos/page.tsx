@@ -15,6 +15,8 @@ const NUMERACOES = (Object.entries(rotuloNumeracao) as [TipoDocumento["numeracao
 const CATEGORIAS = (Object.entries(rotuloCategoria) as [CategoriaDocumento, string][])
   .map(([valor, rotulo]) => ({ valor, rotulo }));
 
+const AJUDA_MASCARA = "Opcional. Use {NUMERO} ou {NUMERO:5} (com zeros), {ANO}, {SIGLA} e {SETOR}. Vazio: SIGLA nº/ano.";
+
 export default async function Tipos({ params }: PageProps<"/[orgao]/painel/configuracao/tipos">) {
   const { orgao: slug } = await params;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
@@ -72,6 +74,8 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
               <CampoSelecao id={`numeracao-${t.id}`} name="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue={t.numeracao} />
               <CampoSelecao id={`form-${t.id}`} name="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} defaultValue={t.formulario_id ?? ""}
                 ajuda="Usado quando o assunto ou o serviço não têm formulário próprio." />
+              <Campo id={`mascara-${t.id}`} name="mascara" rotulo="Máscara do número" defaultValue={t.mascara ?? ""} placeholder="{SIGLA} {NUMERO:4}/{ANO}"
+                ajuda={AJUDA_MASCARA} />
               <details className="sm:col-span-2 lg:col-span-3">
                 <summary className="cursor-pointer">
                   Setores que emitem este tipo: {t.setores_emissores?.length ? `${t.setores_emissores.length} setor(es)` : "todos"}
@@ -109,6 +113,7 @@ export default async function Tipos({ params }: PageProps<"/[orgao]/painel/confi
         <CampoSelecao id="fluxo_id" rotulo="Fluxo" opcoes={opcoesFluxo} />
         <CampoSelecao id="numeracao" rotulo="Numeração" opcoes={NUMERACOES} defaultValue="tipo" />
         <CampoSelecao id="formulario_id" rotulo="Formulário" vazio="Nenhum" opcoes={opcoesFormulario} />
+        <Campo id="mascara" rotulo="Máscara do número" placeholder="{SIGLA} {NUMERO:4}/{ANO}" ajuda={AJUDA_MASCARA} />
         <label className="flex items-center gap-2">
           <input type="checkbox" name="publico" defaultChecked /> Publicar no portal quando concluído
         </label>

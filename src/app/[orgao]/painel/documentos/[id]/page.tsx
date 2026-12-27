@@ -11,7 +11,7 @@ import {
   arvoreSetores, formatarData, formatarDataHora, formatarTamanho, identificacao, rotuloNatureza, rotuloNivel,
   rotuloMovimentacao, rotuloPrazo, situacaoDocumento, situacaoPrazo, type NivelAcesso,
 } from "@/lib/protocolo";
-import { carregarAssuntos, carregarConfiguracao, carregarEtiquetas, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
+import { carregarAssuntos, carregarConfiguracao, carregarResultados, carregarEtiquetas, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
 import {
   alterarPrazo, alternarSilencio, aplicarEtiqueta, concederAcesso, concluirPrazo, criarPrazo, enviarAnexo, excluirDocumento,
@@ -25,6 +25,7 @@ import { RecebimentosLai, type Prorrogacao, type Recebimento } from "./Recebimen
 import { SetoresEnvolvidos, type Envolvido, type Resposta } from "./SetoresEnvolvidos";
 import type { FormaAbertura, PerfilExterno } from "@/lib/central";
 import { FormularioDocumento } from "./FormularioDocumento";
+import { CamposTramitar } from "./CamposTramitar";
 import { carregarFormulario, carregarPreenchidos } from "@/lib/formularios-dados";
 
 export const metadata: Metadata = { title: "Documento" };
@@ -103,7 +104,16 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   const { data: euMesmo } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
   const etapaAtual = config.etapas.find((e) => e.id === doc.etapa_id);
   const setorAtual = config.setores.find((s) => s.id === doc.setor_id);
-  const etapasFluxo = config.etapas.filter((e) => e.fluxo_id === tipo.fluxo_id);
+  const fluxoDoc = (doc.fluxo_id as string | null) ?? tipo.fluxo_id;
+  const etapasFluxo = config.etapas.filter((e) => e.fluxo_id === fluxoDoc);
+  const [{ data: permitidas }, resultados, { data: modelosEtapa }] = await Promise.all([
+    supabase.rpc("etapas_permitidas", { p_documento: id }),
+    carregarResultados(orgao.id),
+    supabase.from("modelos_documento").select("id, texto").in("id", etapasFluxo.map((e) => e.modelo_id).filter(Boolean) as string[]),
+  ]);
+  const bloqueio = new Map(((permitidas ?? []) as { etapa_id: string; motivo: string | null }[]).map((p) => [p.etapa_id, p.motivo]));
+  const textoModelo = new Map((modelosEtapa ?? []).map((m) => [m.id as string, textoSimples(m.texto as string | null)]));
+  const resultadoAtual = resultados.find((r) => r.id === doc.resultado_id);
 
   const ids = [...new Set([
     doc.criado_por, doc.responsavel_id,
@@ -129,10 +139,13 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
   const assuntoAtual = assuntos.find((a) => a.id === doc.assunto_id);
   const podePublicar = papel === "superadmin" || papel === "administrador" || papel === "gestor";
   const emTramitacao = !doc.publicado_em && !doc.arquivado_em;
-  const destinos = etapasFluxo.filter((e) =>
+  const destinosFluxo = etapasFluxo.filter((e) =>
     doc.publicado_em ? e.natureza === "arquivamento" : podePublicar || e.natureza !== "conclusao",
   );
-  const titulo = identificacao(tipo.sigla, doc.numero, doc.ano);
+  // regras do fluxo sequencial: etapas obrigatórias e retornos previstos
+  const destinos = destinosFluxo.filter((e) => !bloqueio.get(e.id));
+  const bloqueadas = destinosFluxo.filter((e) => bloqueio.get(e.id));
+  const titulo = identificacao(tipo.sigla, doc.numero, doc.ano, doc.identificador);
   const nivel = doc.nivel_acesso as NivelAcesso;
   const prazo = situacaoPrazo(doc.prazo);
   const setoresArvore = arvoreSetores(config.setores.filter((s) => s.ativo));
@@ -167,7 +180,19 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       <dl className="mt-4 grid gap-3 rounded border border-borda p-4 sm:grid-cols-3">
         <div><dt className="text-sm text-texto-suave">Protocolo</dt><dd className="font-semibold">{doc.protocolo}</dd></div>
         <div><dt className="text-sm text-texto-suave">Situação</dt><dd className="font-semibold">{situacaoDocumento(doc)}</dd></div>
-        <div><dt className="text-sm text-texto-suave">Etapa atual</dt><dd className="font-semibold">{etapaAtual?.nome ?? "—"}</dd></div>
+        <div>
+          <dt className="text-sm text-texto-suave">Etapa atual</dt>
+          <dd className="font-semibold">{etapaAtual?.nome ?? "—"}</dd>
+          {doc.etapa_desde && (
+            <dd className={`text-sm ${doc.etapa_vence && situacaoPrazo(doc.etapa_vence) === "vencido" && emTramitacao ? "font-semibold text-erro" : "text-texto-suave"}`}>
+              Desde {formatarData(doc.etapa_desde)} ({diasDesde(doc.etapa_desde)})
+              {doc.etapa_vence && emTramitacao ? ` · prazo da etapa ${formatarData(`${doc.etapa_vence}T12:00:00-03:00`)}` : ""}
+            </dd>
+          )}
+        </div>
+        {resultadoAtual && (
+          <div><dt className="text-sm text-texto-suave">Resultado</dt><dd className="font-semibold">{resultadoAtual.nome}{doc.resultado_em ? ` em ${formatarData(doc.resultado_em)}` : ""}</dd></div>
+        )}
         <div><dt className="text-sm text-texto-suave">Setor atual</dt><dd>{setorAtual ? `${setorAtual.nome} (${setorAtual.sigla})` : "—"}</dd></div>
         <div><dt className="text-sm text-texto-suave">Responsável</dt><dd>{doc.responsavel_id ? nomes.get(doc.responsavel_id) ?? "—" : "Qualquer pessoa do setor"}</dd></div>
         <div>
@@ -413,21 +438,26 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
           {!podePublicar && (
             <p className="mt-1 text-sm text-texto-suave">Etapas de conclusão (publicação) ficam com gestores e administradores.</p>
           )}
+          {bloqueadas.length > 0 && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer">Etapas indisponíveis agora ({bloqueadas.length})</summary>
+              <ul className="mt-1 list-disc pl-5">
+                {bloqueadas.map((e) => <li key={e.id}>{e.nome}: {bloqueio.get(e.id)}</li>)}
+              </ul>
+            </details>
+          )}
           <Formulario acao={tramitarDocumento} botao="Tramitar" className="mt-3 max-w-2xl space-y-4">
             {ocultos}
-            <CampoSelecao id="etapa_id" rotulo="Enviar para a etapa" vazio="Escolha a etapa" required
-              opcoes={destinos.map((e) => ({
-                valor: e.id,
-                rotulo: `${e.ordem}. ${e.nome}${e.natureza !== "andamento" ? ` · ${rotuloNatureza[e.natureza]}` : ""}`,
+            <CamposTramitar sigiloso={nivel === "sigiloso"} pessoas={opcoesPessoa}
+              setores={setoresArvore.map((x) => ({ valor: x.id, rotulo: `${"— ".repeat(x.nivel)}${x.nome} (${x.sigla})` }))}
+              resultados={resultados.filter((x) => x.ativo).map((x) => ({ valor: x.id, rotulo: x.nome }))}
+              etapas={destinos.map((e) => ({
+                id: e.id,
+                rotulo: `${e.ordem}. ${e.nome}${e.natureza !== "andamento" ? ` · ${rotuloNatureza[e.natureza]}` : ""}${e.obrigatoria ? " · obrigatória" : ""}`,
+                escolherSetor: !!e.escolher_setor, pedeResultado: !!e.pede_resultado,
+                prazoDias: e.prazo_dias ?? null, prazoUteis: e.prazo_uteis ?? true,
+                despacho: e.modelo_id ? textoModelo.get(e.modelo_id) ?? null : null,
               }))} />
-            <CampoSelecao id="setor_id" rotulo="Setor de destino" vazio="Setor padrão da etapa"
-              opcoes={setoresArvore.map((s) => ({ valor: s.id, rotulo: `${"— ".repeat(s.nivel)}${s.nome} (${s.sigla})` }))} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <CampoSelecao id="usuario_id" rotulo="Responsável" vazio="Qualquer pessoa do setor" opcoes={opcoesPessoa}
-                ajuda={nivel === "sigiloso" ? "Em documento sigiloso, o responsável passa a ter acesso." : undefined} />
-              <Campo id="prazo" rotulo="Prazo para esta etapa" type="date" />
-            </div>
-            <CampoTexto id="despacho" rotulo="Despacho" rows={3} ajuda="Fica no histórico interno. Não aparece na consulta pública." />
             <Campo id="arquivo-despacho" name="arquivo" rotulo="Anexos do despacho (opcional)" type="file" multiple
               accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.odt,.xls,.xlsx,.ods" ajuda="Ficam ligados a esta movimentação no histórico. Até 4 MB cada." />
           </Formulario>
@@ -591,4 +621,17 @@ export default async function Documento({ params }: PageProps<"/[orgao]/painel/d
       )}
     </>
   );
+}
+
+// Texto puro do modelo (o despacho é texto simples).
+function textoSimples(html: string | null) {
+  if (!html) return null;
+  return html.replace(/<\/(p|div|li|h\d)>/gi, "\n").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, "\n\n").trim() || null;
+}
+
+function diasDesde(quando: string) {
+  const dias = Math.floor((Date.now() - new Date(quando).getTime()) / 86_400_000);
+  return dias <= 0 ? "hoje" : dias === 1 ? "há 1 dia" : `há ${dias} dias`;
 }
