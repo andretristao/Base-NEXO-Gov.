@@ -137,6 +137,13 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
     if (erroForm) return { erro: `Documento criado, mas o formulário não foi gravado: ${mensagemErro(erroForm)}` };
   }
 
+  // Documento complementar (req. 096): fica ligado ao processo de origem nos dois históricos.
+  const origem = texto(dados, "origem_id");
+  if (origem) {
+    const { error: erroVinculo } = await supabase.rpc("vincular_documento", { p_documento: data.id, p_vinculado: origem, p_relacao: "complementar" });
+    if (erroVinculo) return { erro: `Documento criado, mas não foi ligado ao processo de origem: ${mensagemErro(erroVinculo)}` };
+  }
+
   // Privado: o destinatário é a única pessoa além do remetente; a lista fecha aqui.
   if (privado) {
     const { error: erroAcesso } = await supabase.from("documento_acessos")
@@ -802,4 +809,49 @@ export async function revogarEnvioOficio(_: EstadoFormulario, dados: FormData): 
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${slug}/painel/documentos/${texto(dados, "id")}`);
   return { ok: "Link revogado. O destinatário não abre mais o documento por ele." };
+}
+
+const docId = (dados: FormData) => texto(dados, "documento") || texto(dados, "id");
+
+// Ações sobre um documento já criado que só chamam uma função do banco e recarregam a página.
+async function acaoDocumento(dados: FormData, rpc: string, args: Record<string, unknown>, ok: string): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  await exigirAcessoOrgao(slug, [...EDITORES]);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc(rpc, args);
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/documentos/${docId(dados)}`);
+  return { ok };
+}
+
+export async function vincularDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  return acaoDocumento(dados, "vincular_documento", {
+    p_documento: docId(dados), p_vinculado: texto(dados, "vinculado_id"),
+    p_relacao: texto(dados, "relacao") || "referencia", p_versao: texto(dados, "versao_id") || null,
+    p_observacao: texto(dados, "observacao") || null,
+  }, "Vínculo registrado.");
+}
+
+export async function desvincularDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  return acaoDocumento(dados, "desvincular_documento", { p_vinculo: texto(dados, "vinculo") }, "Vínculo desfeito.");
+}
+
+export async function avaliarAnexo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const situacao = texto(dados, "situacao");
+  return acaoDocumento(dados, "avaliar_anexo", { p_anexo: texto(dados, "anexo"), p_situacao: situacao, p_motivo: texto(dados, "motivo") || null },
+    situacao === "aprovado" ? "Anexo aprovado." : situacao === "reprovado" ? "Anexo reprovado." : "Avaliação desfeita.");
+}
+
+// Sobe ou desce um anexo na lista (req. 108).
+export async function moverAnexo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const ordem = dados.getAll("ordem").map(String);
+  const i = ordem.indexOf(texto(dados, "anexo"));
+  const j = texto(dados, "direcao") === "subir" ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= ordem.length) return { ok: "Sem mudança." };
+  [ordem[i], ordem[j]] = [ordem[j], ordem[i]];
+  return acaoDocumento(dados, "ordenar_anexos", { p_documento: docId(dados), p_anexos: ordem }, "Ordem dos anexos salva.");
+}
+
+export async function registrarNota(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  return acaoDocumento(dados, "registrar_nota_interna", { p_documento: docId(dados), p_texto: texto(dados, "nota") }, "Nota registrada no histórico.");
 }

@@ -1079,3 +1079,49 @@ select 'admin abre fora do setor e o PJ recebe junto (esperado 1): ' || count(*)
   join public.documentos d on d.id=dd.documento_id where d.assunto='Pensão de dependente' and dd.origem='etapa' and dd.setor_id=:'s_pj';
 update public.tipos_documento set mascara=null where id=:'t_mem';
 reset role;
+
+\echo '--- F4c: vínculos, complementar, anexos e notas'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Parecer complementar',:'ass_ben');
+select id as doc_comp from public.documentos where assunto='Parecer complementar' \gset
+select public.vincular_documento(:'doc_comp', :'doc_wf', 'complementar') as vinc1 \gset
+select 'histórico dos dois lados (esperado 1 1): ' || (select count(*) from public.tramitacoes where documento_id=:'doc_comp' and tipo='vinculo')
+  || ' ' || (select count(*) from public.tramitacoes where documento_id=:'doc_wf' and tipo='vinculo' and despacho like 'Documento complementar gerado%');
+\echo '(esperado erro: vínculo repetido)'
+select public.vincular_documento(:'doc_comp', :'doc_wf');
+\echo '(esperado erro: versão de outro documento)'
+select public.vincular_documento(:'doc_comp', :'doc_pj', 'referencia', :'ver1');
+select public.vincular_documento(:'doc_comp', :'doc_pj', 'referencia', null, 'Mesmo servidor') is not null as vinc2 \gset
+select 'busca para vincular (esperado t): ' || exists (select 1 from public.buscar_para_vincular(:'P', 'Contrato de limpeza') where id=:'doc_pj');
+\echo '(esperado erro: complementar não é desfeito)'
+select public.desvincular_documento(:'vinc1');
+select public.desvincular_documento(id) from public.documento_vinculos where documento_id=:'doc_comp' and vinculado_id=:'doc_pj';
+select 'vínculo desfeito (esperado 1): ' || count(*) from public.documento_vinculos where documento_id=:'doc_comp';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'outro órgão não vê vínculos nem busca (esperado 0 0): ' || (select count(*) from public.documento_vinculos) || ' ' || (select count(*) from public.buscar_para_vincular(:'P', 'Parecer'));
+\echo '(esperado erro: outro órgão não vincula)'
+select public.vincular_documento(:'doc_comp', :'doc_pj');
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.anexos (orgao_id,documento_id,nome_arquivo,caminho) values
+  (:'P',:'doc_comp','a.pdf','10000000-0000-0000-0000-000000000001/'||:'doc_comp'||'/a.pdf'),
+  (:'P',:'doc_comp','b.pdf','10000000-0000-0000-0000-000000000001/'||:'doc_comp'||'/b.pdf');
+insert into public.anexos (orgao_id,documento_id,nome_arquivo,caminho) values (:'P',:'doc_comp','c.pdf','10000000-0000-0000-0000-000000000001/'||:'doc_comp'||'/c.pdf');
+select 'ordem automática (esperado a:1 b:2 c:3): ' || string_agg(nome_arquivo||':'||ordem, ' ' order by ordem) from public.anexos where documento_id=:'doc_comp';
+select public.ordenar_anexos(:'doc_comp', array(select id from public.anexos where documento_id=:'doc_comp' order by nome_arquivo desc));
+select 'nova ordem (esperado c b a): ' || string_agg(nome_arquivo, ' ' order by ordem) from public.anexos where documento_id=:'doc_comp';
+\echo '(esperado erro: anexo de outro documento na ordem)'
+select public.ordenar_anexos(:'doc_comp', array(select id from public.anexos where documento_id<>:'doc_comp' limit 1));
+\echo '(esperado erro: reprovar sem motivo)'
+select public.avaliar_anexo((select id from public.anexos where documento_id=:'doc_comp' and nome_arquivo='a.pdf'), 'reprovado');
+select public.avaliar_anexo((select id from public.anexos where documento_id=:'doc_comp' and nome_arquivo='a.pdf'), 'reprovado', 'Documento ilegível');
+select public.avaliar_anexo((select id from public.anexos where documento_id=:'doc_comp' and nome_arquivo='b.pdf'), 'aprovado');
+select 'situação dos anexos (esperado a:reprovado:Documento ilegível b:aprovado c:pendente): ' || string_agg(nome_arquivo||':'||situacao||coalesce(':'||avaliacao_motivo,''), ' ' order by nome_arquivo) from public.anexos where documento_id=:'doc_comp';
+\echo '(esperado erro: anexo não é alterado direto)'
+update public.anexos set situacao='aprovado' where documento_id=:'doc_comp';
+select public.registrar_nota_interna(:'doc_comp', 'Conferir a certidão com o RH antes de decidir.');
+select 'histórico de anexos e nota (esperado 2 1): ' || (select count(*) from public.tramitacoes where documento_id=:'doc_comp' and tipo='avaliacao_anexo') || ' ' || (select count(*) from public.tramitacoes where documento_id=:'doc_comp' and tipo='nota');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"aal2"}';
+\echo '(esperado erro: auditor não avalia anexo)'
+select public.avaliar_anexo((select id from public.anexos where documento_id=:'doc_comp' and nome_arquivo='c.pdf'), 'aprovado');
+reset role;
