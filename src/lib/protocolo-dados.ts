@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import type { Etapa, FaseSessao, Fluxo, Setor, TipoDocumento } from "@/lib/protocolo";
+import type { Etapa, FaseSessao, Fluxo, ResultadoProcesso, Setor, TipoDocumento } from "@/lib/protocolo";
 import { createClient } from "@/lib/supabase/server";
 
 export type ConfiguracaoProtocolo = {
@@ -16,9 +16,9 @@ export const carregarConfiguracao = cache(async (orgaoId: string): Promise<Confi
   const supabase = await createClient();
   const [setores, fluxos, etapas, tipos, fases] = await Promise.all([
     supabase.from("setores").select("id, nome, sigla, ativo, pai_id, responsavel_id, ramal, email").eq("orgao_id", orgaoId).order("nome"),
-    supabase.from("fluxos").select("id, nome, descricao").eq("orgao_id", orgaoId).order("nome"),
-    supabase.from("etapas").select("id, fluxo_id, nome, ordem, natureza, setor_id").eq("orgao_id", orgaoId).order("ordem"),
-    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo, numeracao, setores_emissores, formulario_id").eq("orgao_id", orgaoId).order("nome"),
+    supabase.from("fluxos").select("id, nome, descricao, sequencial").eq("orgao_id", orgaoId).order("nome"),
+    supabase.from("etapas").select("id, fluxo_id, nome, ordem, natureza, setor_id, obrigatoria, retornos, setores_recebem, setores_avancam, escolher_setor, modelo_id, prazo_dias, prazo_uteis, pede_resultado").eq("orgao_id", orgaoId).order("ordem"),
+    supabase.from("tipos_documento").select("id, nome, sigla, categoria, fluxo_id, publico, ativo, destinos_multiplos, destinatario_externo, numeracao, setores_emissores, formulario_id, mascara").eq("orgao_id", orgaoId).order("nome"),
     supabase.from("fases_sessao").select("id, nome, ordem, ativo").eq("orgao_id", orgaoId).order("ordem"),
   ]);
   return {
@@ -86,11 +86,12 @@ export const carregarEtiquetas = cache(async (orgaoId: string): Promise<Etiqueta
 export type Assunto = {
   id: string; nome: string; pai_id: string | null; setor_id: string | null; ativo: boolean;
   prazo_dias: number | null; prazo_uteis: boolean; descricao: string | null; formulario_id: string | null;
+  fluxo_id?: string | null; setores_abertura?: string[] | null;
 };
 
 export const carregarAssuntos = cache(async (orgaoId: string): Promise<Assunto[]> => {
   const supabase = await createClient();
-  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo, prazo_dias, prazo_uteis, descricao, formulario_id").eq("orgao_id", orgaoId).order("nome");
+  const { data } = await supabase.from("assuntos").select("id, nome, pai_id, setor_id, ativo, prazo_dias, prazo_uteis, descricao, formulario_id, fluxo_id, setores_abertura").eq("orgao_id", orgaoId).order("nome");
   return (data ?? []) as Assunto[];
 });
 
@@ -102,4 +103,11 @@ export const carregarExigencias = cache(async (orgaoId: string): Promise<Exigenc
   const { data } = await supabase.from("assunto_anexos").select("id, assunto_id, nome, orientacao, obrigatorio, extensoes, ordem")
     .eq("orgao_id", orgaoId).order("ordem").order("nome");
   return (data ?? []) as Exigencia[];
+});
+
+// Resultados possíveis de um processo (deferido, indeferido...), configurados pelo órgão.
+export const carregarResultados = cache(async (orgaoId: string): Promise<ResultadoProcesso[]> => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("resultados_processo").select("id, nome, sentido, ordem, ativo").eq("orgao_id", orgaoId).order("ordem").order("nome");
+  return (data ?? []) as ResultadoProcesso[];
 });

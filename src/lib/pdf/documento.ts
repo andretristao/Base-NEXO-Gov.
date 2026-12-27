@@ -31,7 +31,7 @@ export async function gerarPdfDocumento(supabase: Cliente, orgao: Orgao, id: str
   ]);
   const setorAutor = config.setores.find((s) => s.id === (doc.setor_origem_id ?? lotacao?.setor_id));
   const paraSetores = (destinos ?? []).map((d) => config.setores.find((s) => s.id === d.setor_id)?.nome).filter(Boolean).join("; ");
-  const numero = identificacao(tipo.sigla, doc.numero, doc.ano).replace(`${tipo.sigla} `, "");
+  const numero = identificacao(tipo.sigla, doc.numero, doc.ano, doc.identificador).replace(`${tipo.sigla} `, "");
   const titulo = `${tipo.nome} ${numero}`;
 
   const campos = [

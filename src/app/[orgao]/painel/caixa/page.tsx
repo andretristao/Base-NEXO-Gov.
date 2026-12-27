@@ -21,10 +21,10 @@ function hojeBrasilia() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
 
-const CAMPOS = "id, protocolo, numero, ano, assunto, tipo_id, setor_id, responsavel_id, prazo, prioridade, nivel_acesso, atualizado_em, publicado_em, arquivado_em";
+const CAMPOS = "id, protocolo, numero, ano, identificador, assunto, tipo_id, setor_id, responsavel_id, prazo, prioridade, nivel_acesso, atualizado_em, publicado_em, arquivado_em";
 
 type Linha = {
-  id: string; protocolo: string; numero: number; ano: number; assunto: string; tipo_id: string;
+  id: string; protocolo: string; numero: number; ano: number; identificador: string | null; assunto: string; tipo_id: string;
   setor_id: string | null; responsavel_id: string | null; prazo: string | null; prioridade: string;
   nivel_acesso: string; atualizado_em: string; publicado_em: string | null; arquivado_em: string | null;
 };
@@ -187,7 +187,7 @@ export default async function CaixaEntrada({ params, searchParams }: PageProps<"
                   <tr key={d.id} className={`border-b border-borda align-top ${ehNovo ? "font-semibold" : ""}`}>
                     <td className="py-2 pr-3 whitespace-nowrap">
                       <Link href={`/${slug}/painel/documentos/${d.id}`}>
-                        {t ? identificacao(t.sigla, d.numero, d.ano) : d.protocolo}
+                        {t ? identificacao(t.sigla, d.numero, d.ano, d.identificador) : d.protocolo}
                       </Link>
                       {ehNovo && <span className="ml-2 rounded bg-primaria px-1.5 text-xs text-white">novo</span>}
                     </td>

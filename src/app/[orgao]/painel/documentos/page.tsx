@@ -36,7 +36,7 @@ export default async function Documentos({ params, searchParams }: PageProps<"/[
   const supabase = await createClient();
   let consulta = supabase
     .from("documentos")
-    .select("id, protocolo, numero, ano, assunto, tipo_id, etapa_id, setor_id, criado_em, publicado_em, arquivado_em", { count: "exact" })
+    .select("id, protocolo, numero, ano, identificador, assunto, tipo_id, etapa_id, setor_id, criado_em, publicado_em, arquivado_em", { count: "exact" })
     .eq("orgao_id", orgao.id);
   if (tipo) consulta = consulta.eq("tipo_id", tipo);
   if (setor) consulta = consulta.eq("setor_id", setor);
@@ -119,7 +119,7 @@ export default async function Documentos({ params, searchParams }: PageProps<"/[
                   <td className="py-2 pr-3 whitespace-nowrap">
                     <Link href={`/${slug}/painel/documentos/${d.id}`}>{d.protocolo}</Link>
                   </td>
-                  <td className="pr-3 whitespace-nowrap">{t ? identificacao(t.sigla, d.numero, d.ano) : "—"}</td>
+                  <td className="pr-3 whitespace-nowrap">{t ? identificacao(t.sigla, d.numero, d.ano, d.identificador) : "—"}</td>
                   <td className="pr-3">{d.assunto}</td>
                   <td className="pr-3">
                     {etapas.get(d.etapa_id)?.nome ?? "—"}

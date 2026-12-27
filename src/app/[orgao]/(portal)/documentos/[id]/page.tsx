@@ -22,7 +22,7 @@ export default async function DocumentoPublico({ params }: PageProps<"/[orgao]/d
 
   const [{ data: doc }, { data: anexos }] = await Promise.all([
     supabase.from("documentos")
-      .select("id, protocolo, numero, ano, assunto, interessado, texto, criado_em, publicado_em, arquivado_em, tipos_documento(nome, sigla)")
+      .select("id, protocolo, numero, ano, identificador, assunto, interessado, texto, criado_em, publicado_em, arquivado_em, tipos_documento(nome, sigla)")
       .eq("id", id).eq("orgao_id", orgao.id).maybeSingle(),
     supabase.from("anexos").select("id, nome_arquivo, tamanho").eq("documento_id", id).order("criado_em"),
   ]);
@@ -30,7 +30,7 @@ export default async function DocumentoPublico({ params }: PageProps<"/[orgao]/d
   const tipo = doc.tipos_documento as unknown as { nome: string; sigla: string };
   const { data: consulta } = await supabase.rpc("consultar_protocolo", { p_orgao: orgao.id, p_protocolo: doc.protocolo });
   const historico = (consulta as Consulta)?.movimentacoes ?? [];
-  const titulo = identificacao(tipo.sigla, doc.numero, doc.ano);
+  const titulo = identificacao(tipo.sigla, doc.numero, doc.ano, doc.identificador);
 
   return (
     <>

@@ -107,7 +107,7 @@ export function CampoTexto({ id, rotulo, ajuda, ...props }: {
   id: string;
   rotulo: string;
   ajuda?: string;
-} & React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+} & React.TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) {
   return (
     <div>
       <label htmlFor={id} className="block font-semibold">{rotulo}</label>

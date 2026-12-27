@@ -288,6 +288,7 @@ export async function tramitarDocumento(_: EstadoFormulario, dados: FormData): P
     p_despacho: texto(dados, "despacho") || null,
     p_usuario: texto(dados, "usuario_id") || null,
     p_prazo: lerData(dados, "prazo"),
+    p_resultado: texto(dados, "resultado_id") || null,
   });
   if (error) {
     if (registros?.length) {

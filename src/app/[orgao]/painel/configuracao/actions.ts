@@ -6,24 +6,30 @@ import { exigirAcessoOrgao } from "@/lib/dal";
 import { mensagemErro } from "@/lib/erros";
 import { createClient } from "@/lib/supabase/server";
 
-type TipoCampo = "texto" | "opcional" | "numero" | "booleano" | "lista" | "inteiro_opcional" | "csv";
+type TipoCampo = "texto" | "opcional" | "numero" | "booleano" | "lista" | "ids" | "inteiro_opcional" | "csv";
 
 // Tabelas de configuração editáveis pelo administrador e os campos aceitos de cada uma.
 const TABELAS: Record<string, Record<string, TipoCampo>> = {
   setores: {
     nome: "texto", sigla: "texto", ativo: "booleano", pai_id: "opcional", responsavel_id: "opcional", ramal: "opcional", email: "opcional",
   },
-  fluxos: { nome: "texto", descricao: "opcional" },
-  etapas: { fluxo_id: "texto", nome: "texto", ordem: "numero", natureza: "texto", setor_id: "opcional" },
+  fluxos: { nome: "texto", descricao: "opcional", sequencial: "booleano" },
+  etapas: {
+    fluxo_id: "texto", nome: "texto", ordem: "numero", natureza: "texto", setor_id: "opcional",
+    obrigatoria: "booleano", escolher_setor: "booleano", pede_resultado: "booleano", retornos: "ids",
+    setores_recebem: "ids", setores_avancam: "ids", modelo_id: "opcional", prazo_dias: "inteiro_opcional", prazo_uteis: "booleano",
+  },
   tipos_documento: {
     nome: "texto", sigla: "texto", categoria: "texto", fluxo_id: "texto", publico: "booleano", ativo: "booleano",
-    destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista", formulario_id: "opcional",
+    destinos_multiplos: "booleano", destinatario_externo: "booleano", numeracao: "texto", setores_emissores: "lista", formulario_id: "opcional", mascara: "opcional",
   },
   fases_sessao: { nome: "texto", ordem: "numero", ativo: "booleano" },
   assuntos: {
     nome: "texto", pai_id: "opcional", setor_id: "opcional", ativo: "booleano",
     prazo_dias: "inteiro_opcional", prazo_uteis: "booleano", descricao: "opcional", formulario_id: "opcional",
+    fluxo_id: "opcional", setores_abertura: "lista",
   },
+  resultados_processo: { nome: "texto", sentido: "texto", ordem: "numero", ativo: "booleano" },
   assunto_anexos: { assunto_id: "texto", nome: "texto", orientacao: "opcional", obrigatorio: "booleano", extensoes: "csv", ordem: "numero" },
   feriados: { data: "texto", descricao: "texto", tipo: "texto" },
   carta_categorias: { nome: "texto", descricao: "opcional", icone: "texto", ordem: "numero", ativo: "booleano" },
@@ -40,6 +46,8 @@ function lerCampos(tabela: string, dados: FormData) {
       const itens = dados.getAll(campo).map(String).filter(Boolean);
       valores[campo] = itens.length ? itens : null;
     }
+    // lista de ids que nunca é nula (vazia = nenhum)
+    else if (tipo === "ids") valores[campo] = dados.getAll(campo).map(String).filter(Boolean);
     else if (tipo === "numero") valores[campo] = Number(bruto) || 0;
     else if (tipo === "inteiro_opcional") valores[campo] = Number.isInteger(Number(bruto)) && Number(bruto) > 0 ? Number(bruto) : null;
     // lista digitada separada por vírgula (ex.: extensões "pdf, jpg")

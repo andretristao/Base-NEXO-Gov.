@@ -1011,3 +1011,71 @@ set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"a
 select public.salvar_formulario_documento(:'prot_form', :'form', '{"parecer":"x"}');
 reset role;
 select 'CNPJ alfanumérico (esperado t f): ' || public.cnpj_valido('12ABC34501DE35') || ' ' || public.cnpj_valido('12ABC34501DE34');
+
+\echo '--- F4b: workflow por assunto'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.fluxos (orgao_id,nome,sequencial) values (:'P','Concessão de benefício',true) returning id as fl_ben \gset
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,setor_id,setores_recebem,prazo_dias,prazo_uteis)
+  values (:'P',:'fl_ben','Triagem',1,:'s_sad',array[:'s_rh']::uuid[],5,true) returning id as w_tri \gset
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,obrigatoria,escolher_setor,setores_avancam)
+  values (:'P',:'fl_ben','Análise',2,true,true,array[:'s_sad']::uuid[]) returning id as w_ana \gset
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,setor_id) values (:'P',:'fl_ben','Parecer',3,:'s_sad') returning id as w_par \gset
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,obrigatoria,setor_id,retornos)
+  values (:'P',:'fl_ben','Decisão',4,true,:'s_sad',array[:'w_par']::uuid[]) returning id as w_dec \gset
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,natureza,pede_resultado)
+  values (:'P',:'fl_ben','Concluído',5,'arquivamento',true) returning id as w_fim \gset
+\echo '(esperado erro: setor que não existe na etapa)'
+insert into public.etapas (orgao_id,fluxo_id,nome,ordem,setores_recebem) values (:'P',:'fl_ben','Fantasma',9,array[gen_random_uuid()]);
+\echo '(esperado erro: retorno para etapa de outro fluxo)'
+update public.etapas set retornos=array[:'e_tram']::uuid[] where id=:'w_dec';
+insert into public.resultados_processo (orgao_id,nome,sentido) values (:'P','Deferido','favoravel') returning id as res_def \gset
+insert into public.assuntos (orgao_id,nome,setor_id,fluxo_id,setores_abertura)
+  values (:'P','Benefício previdenciário',:'s_rh',:'fl_ben',array[:'s_sad']::uuid[]) returning id as ass_ben \gset
+update public.tipos_documento set mascara='{SIGLA}-{NUMERO:4}/{ANO}' where id=:'t_mem';
+\echo '(esperado erro: máscara sem número)'
+update public.tipos_documento set mascara='{SIGLA}/{ANO}' where id=:'t_mem';
+select 'máscara (esperado OF nº 007/2027 - SAD): ' || public.aplicar_mascara('{SIGLA} nº {NUMERO:3}/{ANO} - {SETOR}','OF',7,2027,'SAD');
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000d","aal":"aal2"}';
+\echo '(esperado erro: setor do usuário não abre este assunto)'
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Pedido do RH',:'ass_ben');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Aposentadoria de servidor',:'ass_ben');
+select id as doc_wf from public.documentos where assunto='Aposentadoria de servidor' \gset
+select 'abre no fluxo do assunto, na 1ª etapa e no setor do assunto (esperado t Triagem RH t t): '
+  || (d.fluxo_id=:'fl_ben') || ' ' || e.nome || ' ' || s.sigla || ' ' || (d.etapa_vence > current_date) || ' ' || (d.identificador ~ '^MEM-\d{4}/\d{4}$')
+  from public.documentos d join public.etapas e on e.id=d.etapa_id join public.setores s on s.id=d.setor_id where d.id=:'doc_wf';
+select 'recebem junto (esperado 0, o RH já é o responsável): ' || count(*) from public.documento_destinos where documento_id=:'doc_wf' and origem='etapa';
+select 'etapas permitidas de Triagem (esperado Concluído:antes passa pela etapa obrigatória Análise): '
+  || string_agg(e.nome || ':' || p.motivo, ', ') from public.etapas_permitidas(:'doc_wf') p join public.etapas e on e.id=p.etapa_id where p.motivo is not null and e.nome='Concluído';
+\echo '(esperado erro: pular a etapa obrigatória)'
+select public.tramitar_documento(:'doc_wf', :'w_par', :'s_sad', 'Direto ao parecer');
+\echo '(esperado erro: etapa pede escolha do setor)'
+select public.tramitar_documento(:'doc_wf', :'w_ana', null, 'Para análise');
+select public.tramitar_documento(:'doc_wf', :'w_ana', :'s_pj', 'Para análise no jurídico');
+select 'na análise, no jurídico (esperado Análise PJ): ' || e.nome || ' ' || s.sigla
+  from public.documentos d join public.etapas e on e.id=d.etapa_id join public.setores s on s.id=d.setor_id where d.id=:'doc_wf';
+select 'SAD avança a etapa mesmo com o doc no PJ (esperado ok)';
+select public.tramitar_documento(:'doc_wf', :'w_dec', null, 'Pula o parecer (não obrigatório)');
+\echo '(esperado erro: retorno não previsto)'
+select public.tramitar_documento(:'doc_wf', :'w_tri', null, 'Volta à triagem');
+select public.tramitar_documento(:'doc_wf', :'w_par', null, 'Volta ao parecer (previsto)');
+select public.tramitar_documento(:'doc_wf', :'w_dec', null, 'Parecer favorável');
+\echo '(esperado erro: concluir sem resultado)'
+select public.tramitar_documento(:'doc_wf', :'w_fim', null, 'Concluído');
+select public.tramitar_documento(:'doc_wf', :'w_fim', null, 'Concluído', null, null, :'res_def');
+select 'resultado registrado (esperado Deferido t Deferido): ' || r.nome || ' ' || (d.arquivado_em is not null) || ' '
+  || (select m.resultado_nome from public.tramitacoes m where m.documento_id=d.id order by m.criado_em desc limit 1)
+  from public.documentos d join public.resultados_processo r on r.id=d.resultado_id where d.id=:'doc_wf';
+\echo '(esperado erro: editor não cria resultado)'
+insert into public.resultados_processo (orgao_id,nome) values (:'P','Indeferido');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'outro órgão não vê resultados (esperado 0): ' || count(*) from public.resultados_processo where orgao_id=:'P';
+
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+update public.etapas set setores_recebem=array[:'s_pj']::uuid[] where id=:'w_tri';
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Pensão de dependente',:'ass_ben');
+select 'admin abre fora do setor e o PJ recebe junto (esperado 1): ' || count(*) from public.documento_destinos dd
+  join public.documentos d on d.id=dd.documento_id where d.assunto='Pensão de dependente' and dd.origem='etapa' and dd.setor_id=:'s_pj';
+update public.tipos_documento set mascara=null where id=:'t_mem';
+reset role;
