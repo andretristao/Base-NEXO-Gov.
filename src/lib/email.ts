@@ -14,6 +14,8 @@ export function escaparHtml(valor: string) {
 
 export async function enviarEmail(mensagem: {
   para: string; assunto: string; html: string; texto: string; responderPara?: string | null; idempotencia?: string;
+  // ISO 8601: o provedor guarda a mensagem e envia nessa hora (até 30 dias à frente).
+  agendadoPara?: string;
 }): Promise<ResultadoEmail> {
   const chave = (process.env.RESEND_API_KEY ?? "").trim();
   const remetente = (process.env.EMAIL_REMETENTE ?? "").trim();
@@ -33,6 +35,7 @@ export async function enviarEmail(mensagem: {
         html: mensagem.html,
         text: mensagem.texto,
         ...(mensagem.responderPara ? { reply_to: mensagem.responderPara } : {}),
+        ...(mensagem.agendadoPara ? { scheduled_at: mensagem.agendadoPara } : {}),
       }),
     });
     const corpo = (await resposta.json().catch(() => ({}))) as { id?: string; message?: string };
@@ -40,5 +43,19 @@ export async function enviarEmail(mensagem: {
     return { ok: true, id: corpo.id };
   } catch {
     return { ok: false, erro: "Não foi possível falar com o provedor de e-mail." };
+  }
+}
+
+// Cancela um e-mail agendado que ainda não saiu (ex.: prazo concluído ou alterado).
+export async function cancelarEmailAgendado(id: string): Promise<boolean> {
+  const chave = (process.env.RESEND_API_KEY ?? "").trim();
+  if (!chave || !id) return false;
+  try {
+    const r = await fetch(`${(process.env.RESEND_API_URL ?? "").trim() || "https://api.resend.com"}/emails/${encodeURIComponent(id)}/cancel`, {
+      method: "POST", headers: { Authorization: `Bearer ${chave}` },
+    });
+    return r.ok;
+  } catch {
+    return false;
   }
 }

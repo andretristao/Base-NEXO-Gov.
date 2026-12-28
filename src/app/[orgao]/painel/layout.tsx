@@ -95,7 +95,10 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
       <header className="faixa-escura border-b border-transparent bg-[#1d2327] text-sm text-white">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2">
           <Link href={base} className="flex items-center gap-2 font-bold no-underline hover:underline">
-            <Icone nome="predio" />
+            {orgao.brasao_url
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src={orgao.brasao_url} alt="" width={24} height={24} className="h-6 w-6 object-contain" />
+              : <Icone nome="predio" />}
             {orgao.nome_curto || orgao.nome}
           </Link>
           <Link href={`/${slug}`} className="flex items-center gap-1.5">

@@ -1256,3 +1256,35 @@ set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"a
 select public.indicadores_gerenciais(:'P', current_date - 30, current_date);
 select 'outro órgão sem pendências daqui (esperado 0): ' || count(*) from public.minhas_pendencias(:'P');
 reset role;
+
+\echo '--- Complementares: alertas de prazo, satisfação e lista da Central'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select set_config('teste.doc_alerta', (select id::text from public.documentos where orgao_id = :'P' and publicado_em is null and arquivado_em is null limit 1), false);
+insert into public.alertas_prazo (orgao_id, documento_id, dias_antes, forma)
+  values (:'P', current_setting('teste.doc_alerta')::uuid, 3, 'ambos');
+select 'editor vê o próprio alerta (esperado 1): ' || count(*) from public.meus_alertas_prazo(:'P');
+\echo '(esperado erro: mesmo alerta duas vezes)'
+insert into public.alertas_prazo (orgao_id, documento_id, dias_antes, forma)
+  values (:'P', current_setting('teste.doc_alerta')::uuid, 5, 'painel');
+\echo '(esperado erro: forma inválida)'
+insert into public.alertas_prazo (orgao_id, documento_id, dias_antes, forma)
+  values (:'P', current_setting('teste.doc_alerta')::uuid, 5, 'sms');
+\echo '(esperado erro: alerta em nome de outra pessoa)'
+insert into public.alertas_prazo (orgao_id, usuario_id, documento_id) values (:'P', '00000000-0000-0000-0000-00000000000a', current_setting('teste.doc_alerta')::uuid);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'admin não vê alerta alheio na tabela (esperado 0): ' || count(*) from public.alertas_prazo where usuario_id <> auth.uid();
+select 'admin lista alertas do documento para reagendar (esperado 1): ' || count(*) from public.alertas_do_documento(current_setting('teste.doc_alerta')::uuid);
+update public.alertas_prazo set dias_antes = 10 where usuario_id = '00000000-0000-0000-0000-00000000000b';
+reset role;
+select 'admin não altera alerta alheio (esperado 3): ' || dias_antes from public.alertas_prazo where usuario_id = '00000000-0000-0000-0000-00000000000b';
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'outro órgão não lista alertas daqui (esperado 0): ' || count(*) from public.alertas_do_documento(current_setting('teste.doc_alerta')::uuid);
+\echo '(esperado erro: outro órgão não registra agendamento)'
+select public.registrar_agendamento_alerta((select id from public.alertas_prazo limit 1), 'x', now());
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'satisfação (esperado t t): ' || (s ? 'media') || ' ' || (jsonb_array_length(s -> 'distribuicao') = 5)
+  from (select public.indicadores_satisfacao(:'P', current_date - 365, current_date) as s) x;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: editor não vê satisfação consolidada)'
+select public.indicadores_satisfacao(:'P', current_date - 30, current_date);
+reset role;

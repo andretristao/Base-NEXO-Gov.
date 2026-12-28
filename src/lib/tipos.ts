@@ -19,6 +19,8 @@ export type Orgao = {
   encarregado_email: string | null;
   brasao_url: string | null;
   cor_primaria: string;
+  cor_secundaria?: string | null;
+  imagem_fundo_url?: string | null;
   dominio: string | null;
   exigir_2fa: boolean;
   limite_usuarios: number | null;

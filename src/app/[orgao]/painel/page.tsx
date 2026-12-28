@@ -111,8 +111,9 @@ export default async function ResumoPainel({ params, searchParams }: PageProps<"
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className={`fundo-orgao flex flex-wrap items-end justify-between gap-4 bg-cover bg-center ${orgao.imagem_fundo_url ? "rounded-lg p-4" : ""}`}
+        style={orgao.imagem_fundo_url ? { backgroundImage: `url(${JSON.stringify(orgao.imagem_fundo_url)})` } : undefined}>
+        <div className={orgao.imagem_fundo_url ? "rounded bg-fundo/90 px-3 py-2" : ""}>
           <h1 className="text-2xl font-bold">Olá, {primeiroNome}</h1>
           <p className="text-texto-suave">{orgao.nome} · {formatarDataExtenso(hoje.toISOString())}</p>
         </div>

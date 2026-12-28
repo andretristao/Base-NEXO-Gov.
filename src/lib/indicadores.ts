@@ -31,6 +31,15 @@ export type Indicadores = {
   };
 };
 
+export type Satisfacao = {
+  total: number; media: number | null; satisfeitos_percentual: number | null;
+  distribuicao: { nota: number; quantidade: number }[];
+  por_mes: { mes: string; quantidade: number; media: number }[];
+  por_assunto: { assunto: string; quantidade: number; media: number }[];
+  por_setor: { setor: string; quantidade: number; media: number }[];
+  comentarios: { documento_id: string; protocolo: string; nota: number; comentario: string; em: string }[];
+};
+
 const dataValida = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const uuid = (v: string) => (/^[0-9a-f-]{36}$/i.test(v) ? v : "");
 
@@ -52,6 +61,16 @@ export async function carregarIndicadores(orgaoId: string, f: FiltrosIndicadores
     p_setor: f.setor || null, p_tipo: f.tipo || null, p_assunto: f.assunto || null, p_usuario: f.usuario || null,
   });
   return { dados: (data ?? null) as Indicadores | null, erro: error?.message ?? null };
+}
+
+// Satisfação dos usuários externos com o atendimento (req. 134), com os mesmos filtros.
+export async function carregarSatisfacao(orgaoId: string, f: FiltrosIndicadores) {
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("indicadores_satisfacao", {
+    p_orgao: orgaoId, p_de: f.de, p_ate: f.ate,
+    p_setor: f.setor || null, p_tipo: f.tipo || null, p_assunto: f.assunto || null, p_usuario: f.usuario || null,
+  });
+  return (data ?? null) as Satisfacao | null;
 }
 
 // Capacidade contratada de armazenamento (GB), para comparar com o consumo (req. 178).
@@ -91,13 +110,26 @@ export const CRITERIOS: { nome: string; criterio: string }[] = [
   { nome: "Percentual concluído", criterio: "Dos registrados no período, a parte que já está concluída." },
   { nome: "Por setor e gargalos", criterio: "Setor atual de cada documento: em tramitação, vencidos, parados há mais de 7 dias sem movimentação e tempo médio de conclusão." },
   { nome: "Assinaturas", criterio: "Assinaturas feitas e pedidos enviados no período; tempo médio entre o pedido e a assinatura dos pedidos assinados no período." },
+  { nome: "Satisfação", criterio: "Avaliações (nota de 1 a 5) feitas pelos usuários externos ao concluir o atendimento, registradas no período, nos documentos do filtro. Satisfeitos: notas 4 e 5." },
   { nome: "Estrutura e uso", criterio: "Servidores com acesso ativo, usuários externos cadastrados na Central e setores ativos (hoje). Acessos: entradas com 2FA por dia no período. Armazenamento: soma dos anexos, PDFs assinados e anexos de chamados." },
 ];
 
 type Tabela = { titulo: string; cabecalho: string[]; linhas: (string | number)[][] };
 
-export function tabelasIndicadores(d: Indicadores): Tabela[] {
+export function tabelasIndicadores(d: Indicadores, sat?: Satisfacao | null): Tabela[] {
   const q = d.quantitativos, p = d.desempenho, a = d.assinaturas, e = d.estrutura;
+  const satisfacao: Tabela[] = sat ? [
+    {
+      titulo: "Satisfação", cabecalho: ["Indicador", "Valor"],
+      linhas: [
+        ["Avaliações recebidas", sat.total], ["Nota média (1 a 5)", sat.media ?? ""], ["Satisfeitos, notas 4 e 5 (%)", sat.satisfeitos_percentual ?? ""],
+        ...sat.distribuicao.map((x) => [`Nota ${x.nota}`, x.quantidade] as (string | number)[]),
+      ],
+    },
+    { titulo: "Satisfação por mês", cabecalho: ["Mês", "Avaliações", "Média"], linhas: sat.por_mes.map((x) => [x.mes, x.quantidade, x.media]) },
+    { titulo: "Satisfação por assunto", cabecalho: ["Assunto", "Avaliações", "Média"], linhas: sat.por_assunto.map((x) => [x.assunto, x.quantidade, x.media]) },
+    { titulo: "Satisfação por setor", cabecalho: ["Setor", "Avaliações", "Média"], linhas: sat.por_setor.map((x) => [x.setor, x.quantidade, x.media]) },
+  ] : [];
   return [
     {
       titulo: "Resumo", cabecalho: ["Indicador", "Valor"],
@@ -125,6 +157,7 @@ export function tabelasIndicadores(d: Indicadores): Tabela[] {
     { titulo: "Por tipo de documento", cabecalho: ["Tipo", "Criados", "Concluídos"], linhas: d.por_tipo.map((t) => [t.tipo, t.criados, t.concluidos]) },
     { titulo: "Por assunto", cabecalho: ["Assunto", "Criados"], linhas: d.por_assunto.map((t) => [t.assunto, t.criados]) },
     { titulo: "Acessos por dia", cabecalho: ["Dia", "Usuários", "Entradas"], linhas: e.acessos_por_dia.map((x) => [x.dia, x.usuarios, x.acessos]) },
+    ...satisfacao,
   ];
 }
 

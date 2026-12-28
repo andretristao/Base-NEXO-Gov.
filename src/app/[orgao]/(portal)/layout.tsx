@@ -28,8 +28,9 @@ export default async function LayoutPortal({ children, params }: LayoutProps<"/[
     <>
       <BarraAcessibilidade linkAcessibilidade={`${base}/acessibilidade`} />
 
-      <header className="border-b border-borda bg-fundo">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-4 px-4 py-5">
+      <header className="fundo-orgao border-b border-borda bg-fundo bg-cover bg-center"
+        style={orgao.imagem_fundo_url ? { backgroundImage: `url(${JSON.stringify(orgao.imagem_fundo_url)})` } : undefined}>
+        <div className={`mx-auto flex max-w-6xl ${orgao.imagem_fundo_url ? "my-3 rounded-lg bg-fundo/90" : ""} flex-wrap items-center justify-between gap-x-8 gap-y-4 px-4 py-5`}>
           <Link href={base} className="flex items-center gap-3 text-texto no-underline">
             {orgao.brasao_url ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -97,7 +98,7 @@ export default async function LayoutPortal({ children, params }: LayoutProps<"/[
         {children}
       </main>
 
-      <footer id="rodape" className="faixa-escura mt-8 bg-[#1b1b1b] text-sm text-white">
+      <footer id="rodape" className="faixa-escura mt-8 bg-[var(--cor-orgao-2,#1b1b1b)] text-sm text-white">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <p className="text-base font-bold">{orgao.nome}</p>

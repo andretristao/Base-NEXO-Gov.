@@ -50,6 +50,25 @@ export default async function DadosOrgao({ params }: PageProps<"/[orgao]/painel/
           type="color"
           defaultValue={orgao.cor_primaria}
         />
+        <fieldset className="space-y-3 rounded border border-borda p-4">
+          <legend className="px-1 font-semibold">Personalização visual</legend>
+          <Campo id="cor_secundaria" rotulo="Cor secundária (rodapé do portal)" defaultValue={orgao.cor_secundaria ?? ""}
+            placeholder="#1B1B1B" pattern="#[0-9a-fA-F]{6}" ajuda="Formato #RRGGBB, escura (texto branco por cima). Deixe em branco para o padrão." />
+          {orgao.imagem_fundo_url && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={orgao.imagem_fundo_url} alt="Imagem de fundo atual" className="h-24 w-full rounded object-cover" />
+          )}
+          <div>
+            <label htmlFor="fundo_arquivo" className="block font-semibold">Imagem de fundo do cabeçalho</label>
+            <p id="fundo_arquivo-ajuda" className="text-sm text-texto-suave">
+              JPG ou WebP horizontal, até 2 MB. Aparece atrás do cabeçalho do portal e da Central, com uma faixa clara por cima para manter a leitura, e no Resumo do painel. Some no modo alto contraste.
+            </p>
+            <input id="fundo_arquivo" name="fundo_arquivo" type="file" accept="image/png,image/jpeg,image/webp"
+              aria-describedby="fundo_arquivo-ajuda" className="mt-1 w-full text-sm" />
+          </div>
+          <Campo id="imagem_fundo_url" rotulo="Ou endereço da imagem de fundo" type="url" defaultValue={orgao.imagem_fundo_url ?? ""}
+            ajuda="Deixe em branco para remover a imagem de fundo." />
+        </fieldset>
       </Formulario>
     </>
   );

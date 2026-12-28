@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { EstadoFormulario } from "@/components/Formulario";
+import { FORMAS_ALERTA, sincronizarAlertas } from "@/lib/alertas";
 import { exigirAcessoOrgao } from "@/lib/dal";
-import { emailConfigurado, enviarEmail, escaparHtml } from "@/lib/email";
+import { cancelarEmailAgendado, emailConfigurado, enviarEmail, escaparHtml } from "@/lib/email";
 import { mensagemErro } from "@/lib/erros";
 import { origemAtual } from "@/lib/verificacao";
 import { createClient } from "@/lib/supabase/server";
@@ -250,6 +251,7 @@ export async function salvarDocumento(_: EstadoFormulario, dados: FormData): Pro
     .eq("orgao_id", orgao.id);
   if (error) return { erro: mensagemErro(error) };
   if (!count) return { erro: "Nada foi salvo. Confira se a sessão está validada com 2FA." };
+  await sincronizarAlertas(supabase, slug, id);
 
   revalidatePath(`/${slug}/painel/documentos/${id}`);
   return { ok: "Documento salvo." };
@@ -309,6 +311,7 @@ export async function tramitarDocumento(_: EstadoFormulario, dados: FormData): P
     const { data: ultima } = await supabase.from("tramitacoes").select("id").eq("documento_id", id).order("id", { ascending: false }).limit(1).single();
     if (ultima) await supabase.from("anexos").update({ tramitacao_id: ultima.id }).in("id", registros.map((r) => r.id));
   }
+  await sincronizarAlertas(supabase, slug, id);
 
   revalidatePath(`/${slug}`, "layout");
   return { ok: registros?.length ? `Documento tramitado com ${registros.length} anexo(s).` : "Documento tramitado." };
@@ -497,11 +500,12 @@ export async function alterarPrazo(_: EstadoFormulario, dados: FormData): Promis
   if (!vence) return { erro: "Informe a nova data." };
   if (justificativa.length < 3) return { erro: "Informe a justificativa da alteração." };
   const supabase = await createClient();
-  const { error, count } = await supabase.from("documento_prazos")
-    .update({ vence_em: vence, justificativa }, { count: "exact" })
-    .eq("id", texto(dados, "prazo")).eq("orgao_id", orgao.id);
+  const { data: alterados, error } = await supabase.from("documento_prazos")
+    .update({ vence_em: vence, justificativa })
+    .eq("id", texto(dados, "prazo")).eq("orgao_id", orgao.id).select("documento_id");
   if (error) return { erro: mensagemErro(error) };
-  if (!count) return { erro: "Nada foi alterado." };
+  if (!alterados?.length) return { erro: "Nada foi alterado." };
+  await sincronizarAlertas(supabase, slug, alterados[0].documento_id);
   revalidatePath(`/${slug}/painel`, "layout");
   return { ok: "Prazo alterado." };
 }
@@ -512,6 +516,8 @@ export async function concluirPrazo(_: EstadoFormulario, dados: FormData): Promi
   const supabase = await createClient();
   const { error } = await supabase.rpc("concluir_prazo", { p_prazo: texto(dados, "prazo"), p_concluido: texto(dados, "reabrir") !== "1" });
   if (error) return { erro: mensagemErro(error) };
+  const { data: prazo } = await supabase.from("documento_prazos").select("documento_id").eq("id", texto(dados, "prazo")).maybeSingle();
+  if (prazo) await sincronizarAlertas(supabase, slug, prazo.documento_id);
   revalidatePath(`/${slug}/painel`, "layout");
   return { ok: texto(dados, "reabrir") === "1" ? "Prazo reaberto." : "Prazo marcado como realizado." };
 }
@@ -861,4 +867,44 @@ export async function reclassificarDocumento(_: EstadoFormulario, dados: FormDat
   return acaoDocumento(dados, "reclassificar_documento", {
     p_documento: docId(dados), p_classificacao: texto(dados, "classificacao_id") || null, p_justificativa: texto(dados, "justificativa"),
   }, "Documento reclassificado. A alteração ficou no histórico.");
+}
+
+// ---------------------------------------------------------------------------
+// Alertas individuais de vencimento (req. 129)
+// ---------------------------------------------------------------------------
+
+export async function salvarAlertaPrazo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { orgao, usuario } = await exigirAcessoOrgao(slug);
+  const id = texto(dados, "id");
+  const prazo = texto(dados, "prazo_id") || null;
+  const dias = Number(texto(dados, "dias_antes"));
+  const forma = texto(dados, "forma");
+  if (!Number.isInteger(dias) || dias < 0 || dias > 60) return { erro: "Informe de 0 a 60 dias de antecedência." };
+  if (!FORMAS_ALERTA.some((f) => f.valor === forma)) return { erro: "Escolha a forma do lembrete." };
+  const supabase = await createClient();
+  let consulta = supabase.from("alertas_prazo").select("id").eq("usuario_id", usuario.id).eq("documento_id", id);
+  consulta = prazo ? consulta.eq("prazo_id", prazo) : consulta.is("prazo_id", null);
+  const { data: existente } = await consulta.maybeSingle();
+  const { error } = existente
+    ? await supabase.from("alertas_prazo").update({ dias_antes: dias, forma }).eq("id", existente.id)
+    : await supabase.from("alertas_prazo").insert({ orgao_id: orgao.id, documento_id: id, prazo_id: prazo, dias_antes: dias, forma });
+  if (error) return { erro: mensagemErro(error) };
+  await sincronizarAlertas(supabase, slug, id);
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: forma === "painel" ? "Alerta salvo: o aviso aparece no seu painel." : "Alerta salvo: o lembrete por e-mail foi agendado." };
+}
+
+export async function removerAlertaPrazo(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = texto(dados, "orgao");
+  const { usuario } = await exigirAcessoOrgao(slug);
+  const supabase = await createClient();
+  const { data: alerta } = await supabase.from("alertas_prazo").select("id, documento_id, email_id")
+    .eq("id", texto(dados, "alerta")).eq("usuario_id", usuario.id).maybeSingle();
+  if (!alerta) return { erro: "Alerta não encontrado." };
+  if (alerta.email_id) await cancelarEmailAgendado(alerta.email_id);
+  const { error } = await supabase.from("alertas_prazo").delete().eq("id", alerta.id);
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel`, "layout");
+  return { ok: "Alerta removido." };
 }

@@ -114,6 +114,11 @@ html.alto-contraste header a {
   color: var(--link);
 }
 
+/* Imagem de fundo do órgão (req. 006) some no alto contraste. */
+html.alto-contraste .fundo-orgao {
+  background-image: none !important;
+}
+
 html.alto-contraste .faixa-orgao,
 html.alto-contraste .faixa-orgao nav,
 html.alto-contraste .faixa-escura {

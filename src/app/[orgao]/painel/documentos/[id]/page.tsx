@@ -29,6 +29,7 @@ import { FormularioDocumento } from "./FormularioDocumento";
 import { CamposTramitar } from "./CamposTramitar";
 import { ArquivosOrdenaveis } from "@/components/ArquivosOrdenaveis";
 import { VinculosDocumento } from "./VinculosDocumento";
+import { AlertasPrazo } from "./AlertasPrazo";
 import { ClassificacaoDocumento } from "./ClassificacaoDocumento";
 import { GENEROS as GENEROS_ARVORE } from "@/lib/pdf/arvore-generos";
 import { carregarFormulario, carregarPreenchidos } from "@/lib/formularios-dados";
@@ -478,6 +479,9 @@ export default async function Documento({ params, searchParams }: PageProps<"/[o
             </table>
           </div>
         ) : <p className="mt-2 text-texto-suave">Nenhum prazo ou atividade além do prazo principal.</p>}
+        {!doc.publicado_em && !doc.arquivado_em && (
+          <AlertasPrazo slug={slug} documentoId={id} usuarioId={usuario.id} prazoPrincipal={doc.prazo} atividades={prazos ?? []} />
+        )}
         {podeEditar && (
           <details className="mt-3 max-w-3xl rounded border border-borda p-4">
             <summary className="cursor-pointer font-semibold">Incluir prazo ou atividade</summary>
