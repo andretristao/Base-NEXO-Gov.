@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Campo, Formulario } from "@/components/Formulario";
 import { PaginaSimples } from "@/components/PaginaSimples";
 import { destinoSeguro } from "@/lib/redirecionamento";
@@ -19,6 +20,7 @@ export default async function Entrar({ searchParams }: PageProps<"/entrar">) {
       <p className="mt-6 text-sm text-texto-suave">
         O acesso de servidores exige autenticação em dois fatores.
       </p>
+      <p className="mt-2 text-sm">Não consegue entrar? <Link href="/suporte">Fale com o suporte técnico</Link>.</p>
     </PaginaSimples>
   );
 }

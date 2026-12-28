@@ -61,6 +61,7 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
     {
       titulo: "Conta",
       itens: [
+        { href: `${base}/suporte`, rotulo: "Suporte técnico", icone: "ouvidoria" },
         { href: "/conta/preferencias", rotulo: "Preferências", icone: "usuarios" },
         { href: "/conta/seguranca", rotulo: "Segurança e 2FA", icone: "cadeado" },
         { href: "/painel", rotulo: "Trocar de órgão", icone: "movimento" },

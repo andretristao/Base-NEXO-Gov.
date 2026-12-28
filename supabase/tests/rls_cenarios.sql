@@ -1125,3 +1125,108 @@ set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"a
 \echo '(esperado erro: auditor não avalia anexo)'
 select public.avaliar_anexo((select id from public.anexos where documento_id=:'doc_comp' and nome_arquivo='c.pdf'), 'aprovado');
 reset role;
+
+\echo '--- F6a: suporte técnico'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select (public.abrir_chamado(:'P', 'Erro ao anexar', 'falha', 'normal', 'Ao anexar PDF aparece erro.',
+  jsonb_build_array(jsonb_build_object('caminho', :'P' || '/00000000-0000-0000-0000-0000000000f1/x.pdf', 'nome', 'x.pdf', 'tamanho', 10)),
+  '00000000-0000-0000-0000-0000000000f1')).numero as ch_num \gset
+select 'chamado aberto com número e anexo (esperado 1 aberto 1): ' || numero || ' ' || situacao || ' '
+  || (select jsonb_array_length(anexos) from public.chamado_mensagens where chamado_id=c.id order by id limit 1)
+  from public.chamados c where id='00000000-0000-0000-0000-0000000000f1';
+select (public.abrir_chamado(:'P', 'Sistema fora do ar', 'indisponibilidade', 'normal', 'Ninguém consegue entrar.')).id as ch2 \gset
+select 'indisponibilidade vira crítica (esperado critica): ' || prioridade from public.chamados where id=:'ch2';
+\echo '(esperado erro: anexo fora da pasta do chamado)'
+select public.responder_chamado('00000000-0000-0000-0000-0000000000f1', 'Outro arquivo', jsonb_build_array(jsonb_build_object('caminho', :'P' || '/outro/y.pdf', 'nome', 'y.pdf')));
+\echo '(esperado erro: usuário não assume chamado)'
+select public.assumir_chamado('00000000-0000-0000-0000-0000000000f1');
+update public.chamados set situacao='encerrado' where id='00000000-0000-0000-0000-0000000000f1';
+select 'chamado não é alterado direto (esperado aberto): ' || situacao from public.chamados where id='00000000-0000-0000-0000-0000000000f1';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'outro órgão não vê o chamado (esperado 0 0): ' || (select count(*) from public.chamados) || ' ' || (select count(*) from public.chamado_mensagens);
+\echo '(esperado erro: outro órgão não responde)'
+select public.responder_chamado('00000000-0000-0000-0000-0000000000f1', 'Intromissão');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'administrador do órgão vê os chamados (esperado 2): ' || count(*) from public.chamados where orgao_id=:'P';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000005","aal":"aal2"}';
+select public.responder_chamado('00000000-0000-0000-0000-0000000000f1', 'Qual o tamanho do arquivo?', '[]', true);
+select 'suporte responde e assume (esperado aguardando_usuario t): ' || situacao || ' ' || (atendente_id is not null) from public.chamados where id='00000000-0000-0000-0000-0000000000f1';
+\echo '(esperado erro: encaminhar sem motivo)'
+select public.encaminhar_chamado('00000000-0000-0000-0000-0000000000f1', 2, null, '');
+select public.encaminhar_chamado('00000000-0000-0000-0000-0000000000f1', 2, '00000000-0000-0000-0000-000000000005', 'Erro no armazenamento');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select 'usuário vê o encaminhamento (esperado 2 1): ' || c.nivel || ' '
+  || (select count(*) from public.chamado_mensagens m where m.chamado_id=c.id and m.papel='sistema' and m.texto like 'Chamado encaminhado%nível 2%')
+  from public.chamados c where id='00000000-0000-0000-0000-0000000000f1';
+select public.responder_chamado('00000000-0000-0000-0000-0000000000f1', 'Tem 3 MB.');
+\echo '(esperado erro: avaliar antes de encerrar)'
+select public.avaliar_chamado('00000000-0000-0000-0000-0000000000f1', 5, 'ok');
+delete from public.chamado_mensagens where chamado_id='00000000-0000-0000-0000-0000000000f1';
+select 'histórico não é apagado (esperado 5): ' || count(*) from public.chamado_mensagens where chamado_id='00000000-0000-0000-0000-0000000000f1';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000005","aal":"aal2"}';
+select public.encerrar_chamado('00000000-0000-0000-0000-0000000000f1', 'Limite de upload corrigido.');
+\echo '(esperado erro: responder chamado encerrado)'
+select public.responder_chamado('00000000-0000-0000-0000-0000000000f1', 'Mais algo');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+select public.avaliar_chamado('00000000-0000-0000-0000-0000000000f1', 4, 'Resolvido rápido');
+\echo '(esperado erro: avaliar duas vezes)'
+select public.avaliar_chamado('00000000-0000-0000-0000-0000000000f1', 5, null);
+select public.reabrir_chamado('00000000-0000-0000-0000-0000000000f1', 'Voltou a dar erro com arquivo de 5 MB');
+select 'reaberto com histórico (esperado em_atendimento 1 t 4): ' || situacao || ' ' || reaberturas || ' ' || (encerrado_em is null) || ' ' || avaliacao_nota
+  from public.chamados where id='00000000-0000-0000-0000-0000000000f1';
+select 'mensagens preservadas (esperado 8): ' || count(*) from public.chamado_mensagens where chamado_id='00000000-0000-0000-0000-0000000000f1';
+reset role;
+
+\echo '--- F6a: plano de classificação'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.classificacoes (orgao_id,codigo,descricao) values (:'P','100','Administração geral');
+select id as cl_100 from public.classificacoes where codigo='100' \gset
+insert into public.classificacoes (orgao_id,pai_id,codigo,descricao) values (:'P',:'cl_100','110','Pessoal'), (:'P',:'cl_100','120','Benefícios');
+select id as cl_110 from public.classificacoes where codigo='110' \gset
+select id as cl_120 from public.classificacoes where codigo='120' \gset
+\echo '(esperado erro: código repetido, sem diferenciar maiúsculas)'
+insert into public.classificacoes (orgao_id,codigo,descricao) values (:'P','110','Outro');
+\echo '(esperado erro: ciclo na hierarquia)'
+update public.classificacoes set pai_id=:'cl_110' where id=:'cl_100';
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: editor não altera o plano)'
+insert into public.classificacoes (orgao_id,codigo,descricao) values (:'P','900','Editor');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+insert into public.classificacao_regras (orgao_id,classificacao_id,tipo_id,prioridade) values (:'P',:'cl_110',:'t_mem',100);
+insert into public.classificacao_regras (orgao_id,classificacao_id,tipo_id,assunto_id,prioridade) values (:'P',:'cl_120',:'t_mem',:'ass_ben',100);
+select 'prévia do lote (esperado t): ' || exists (select 1 from public.previa_classificacao_lote(:'P') where classificacao_id=:'cl_120');
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Pensão nova',:'ass_ben');
+insert into public.documentos (orgao_id,tipo_id,assunto) values (:'P',:'t_mem','Memorando sem assunto');
+select 'regra mais específica vence (esperado 120:regra 110:regra): '
+  || (select c.codigo || ':' || d.classificacao_origem from public.documentos d join public.classificacoes c on c.id=d.classificacao_id where d.assunto='Pensão nova')
+  || ' ' || (select c.codigo || ':' || d.classificacao_origem from public.documentos d join public.classificacoes c on c.id=d.classificacao_id where d.assunto='Memorando sem assunto');
+update public.classificacao_regras set prioridade=1 where classificacao_id=:'cl_110';
+insert into public.documentos (orgao_id,tipo_id,assunto,assunto_id) values (:'P',:'t_mem','Pensão prioridade',:'ass_ben');
+select 'menor prioridade vence (esperado 110): ' || c.codigo from public.documentos d join public.classificacoes c on c.id=d.classificacao_id where d.assunto='Pensão prioridade';
+\echo '(esperado erro: classificação não muda direto)'
+update public.documentos set classificacao_id=:'cl_100' where assunto='Pensão nova';
+select 'documento arquivado sem classificação (esperado t): ' || (classificacao_id is null and arquivado_em is not null) from public.documentos where id=:'doc_wf';
+select 'lote aplica nos anteriores (esperado t): ' || (public.classificar_documentos_anteriores(:'P', 'Implantação do plano de classificação') > 0);
+select 'arquivado classificado pelo lote (esperado 110 lote): ' || c.codigo || ' ' || d.classificacao_origem from public.documentos d join public.classificacoes c on c.id=d.classificacao_id where d.id=:'doc_wf';
+\echo '(esperado erro: reclassificar sem justificativa)'
+select public.reclassificar_documento(:'doc_wf', :'cl_120', '');
+select public.reclassificar_documento(:'doc_wf', :'cl_120', 'Trata de benefício previdenciário');
+select 'histórico da reclassificação (esperado 110 – Pessoal|120 – Benefícios|reclassificacao|t 1): '
+  || h.anterior_rotulo || '|' || h.nova_rotulo || '|' || h.origem || '|' || (h.usuario_id is not null) || ' '
+  || (select count(*) from public.tramitacoes where documento_id=:'doc_wf' and tipo='classificacao' and despacho like 'Reclassificação%')
+  from public.classificacao_historico h where h.documento_id=:'doc_wf' order by h.id desc limit 1;
+update public.classificacoes set ativo=false, desativado_motivo='Tabela revisada' where id=:'cl_120';
+select 'desativada mantém vínculo (esperado t 120): ' || (c.desativado_em is not null) || ' ' || c.codigo from public.documentos d join public.classificacoes c on c.id=d.classificacao_id where d.id=:'doc_wf';
+\echo '(esperado erro: novo documento com classificação desativada)'
+insert into public.documentos (orgao_id,tipo_id,assunto,classificacao_id) values (:'P',:'t_mem','Com desativada',:'cl_120');
+\echo '(esperado erro: código em uso não muda)'
+update public.classificacoes set codigo='121' where id=:'cl_120';
+select 'busca pela classificação inclui níveis abaixo (esperado t): ' || ((select count(*) from public.buscar_documentos(:'P', p_classificacao => :'cl_100')) >= 3);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+select 'outro órgão não vê o plano nem o histórico (esperado 0 0): ' || (select count(*) from public.classificacoes) || ' ' || (select count(*) from public.classificacao_historico);
+\echo '(esperado erro: outro órgão não reclassifica)'
+select public.reclassificar_documento(:'doc_wf', :'cl_110', 'Tentativa de fora');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"aal2"}';
+\echo '(esperado erro: auditor não reclassifica)'
+select public.reclassificar_documento(:'doc_wf', :'cl_110', 'Auditor tentando');
+reset role;

@@ -29,6 +29,7 @@ import { FormularioDocumento } from "./FormularioDocumento";
 import { CamposTramitar } from "./CamposTramitar";
 import { ArquivosOrdenaveis } from "@/components/ArquivosOrdenaveis";
 import { VinculosDocumento } from "./VinculosDocumento";
+import { ClassificacaoDocumento } from "./ClassificacaoDocumento";
 import { GENEROS as GENEROS_ARVORE } from "@/lib/pdf/arvore-generos";
 import { carregarFormulario, carregarPreenchidos } from "@/lib/formularios-dados";
 
@@ -629,6 +630,7 @@ export default async function Documento({ params, searchParams }: PageProps<"/[o
         </form>
       </section>
 
+      <ClassificacaoDocumento slug={slug} orgaoId={orgao.id} documentoId={doc.id} classificacaoId={doc.classificacao_id ?? null} origem={doc.classificacao_origem ?? null} />
       <VinculosDocumento slug={slug} orgaoId={orgao.id} documentoId={doc.id} tipos={config.tipos} podeEditar={podeEditar} termo={termoVinculo} />
 
       <section aria-labelledby="titulo-historico" className="mt-8">

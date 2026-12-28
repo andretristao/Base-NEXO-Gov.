@@ -20,7 +20,12 @@
 	// Remetente dos e-mails (ofício eletrônico). A chave RESEND_API_KEY fica só como segredo do worker
 	// em Configurações > Variáveis e segredos; nunca neste arquivo.
 	"vars": {
-		"EMAIL_REMETENTE": "PREVINA <nao-responda@gov.nexoprojetosdesign.com.br>"
+		"EMAIL_REMETENTE": "PREVINA <nao-responda@gov.nexoprojetosdesign.com.br>",
+		// Canal alternativo do suporte técnico (req. 157), mostrado em /suporte mesmo sem banco
+		"SUPORTE_EMAIL": "",
+		"SUPORTE_WHATSAPP": "",
+		"SUPORTE_TELEFONE": "",
+		"SUPORTE_HORARIO": "Dias úteis, das 8h às 18h (horário de Mato Grosso do Sul)"
 	},
 	"observability": { "enabled": true }
 }

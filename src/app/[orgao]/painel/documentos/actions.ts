@@ -114,6 +114,7 @@ export async function criarDocumento(_: EstadoFormulario, dados: FormData): Prom
       tipo_id: tipo,
       assunto,
       assunto_id: texto(dados, "assunto_id") || null,
+      classificacao_id: texto(dados, "classificacao_id") || null,
       interessado: texto(dados, "interessado") || null,
       destinatario: texto(dados, "destinatario") || null,
       texto: texto(dados, "texto") || null,
@@ -854,4 +855,10 @@ export async function moverAnexo(_: EstadoFormulario, dados: FormData): Promise<
 
 export async function registrarNota(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
   return acaoDocumento(dados, "registrar_nota_interna", { p_documento: docId(dados), p_texto: texto(dados, "nota") }, "Nota registrada no histórico.");
+}
+
+export async function reclassificarDocumento(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  return acaoDocumento(dados, "reclassificar_documento", {
+    p_documento: docId(dados), p_classificacao: texto(dados, "classificacao_id") || null, p_justificativa: texto(dados, "justificativa"),
+  }, "Documento reclassificado. A alteração ficou no histórico.");
 }
