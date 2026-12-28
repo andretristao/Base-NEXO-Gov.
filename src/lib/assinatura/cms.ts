@@ -1,5 +1,6 @@
 import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
+import { POLITICA_PADRAO } from "./politicas";
 
 // CMS (PKCS#7) destacado para PAdES: os atributos assinados são montados aqui, a chave do
 // signatário (no navegador, no provedor em nuvem ou no servidor) assina o DER deles e o
@@ -11,6 +12,8 @@ const OID = {
   contentType: "1.2.840.113549.1.9.3",
   messageDigest: "1.2.840.113549.1.9.4",
   signingCertificateV2: "1.2.840.113549.1.9.16.2.47",
+  sigPolicyId: "1.2.840.113549.1.9.16.2.15",
+  spqUri: "1.2.840.113549.1.9.16.5.1",
   sha256: "2.16.840.1.101.3.4.2.1",
   rsa: "1.2.840.113549.1.1.1",
   ecPublicKey: "1.2.840.10045.2.1",
@@ -58,6 +61,24 @@ function atributos(hashConteudo: Uint8Array, certificado: pkijs.Certificate, has
     new pkijs.Attribute({
       type: OID.signingCertificateV2,
       values: [new asn1js.Sequence({ value: [new asn1js.Sequence({ value: [new asn1js.Sequence({ value: [new asn1js.OctetString({ valueHex: paraArrayBuffer(hashCertificado) }), issuerSerial] })] })] })],
+    }),
+    // Política de assinatura AD-RB da ICP-Brasil (DOC-ICP-15.03): OID, hash do arquivo da política e URI.
+    new pkijs.Attribute({
+      type: OID.sigPolicyId,
+      values: [new asn1js.Sequence({
+        value: [
+          new asn1js.ObjectIdentifier({ value: POLITICA_PADRAO.oid }),
+          new asn1js.Sequence({
+            value: [
+              new asn1js.Sequence({ value: [new asn1js.ObjectIdentifier({ value: OID.sha256 })] }),
+              new asn1js.OctetString({ valueHex: paraArrayBuffer(Uint8Array.from(POLITICA_PADRAO.sha256.match(/../g)!.map((h) => parseInt(h, 16)))) }),
+            ],
+          }),
+          new asn1js.Sequence({
+            value: [new asn1js.Sequence({ value: [new asn1js.ObjectIdentifier({ value: OID.spqUri }), new asn1js.IA5String({ value: POLITICA_PADRAO.uri })] })],
+          }),
+        ],
+      })],
     }),
   ];
 }
