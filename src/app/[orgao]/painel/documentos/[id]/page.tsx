@@ -19,6 +19,7 @@ import {
   vincularDocumento, desvincularDocumento,
 } from "../actions";
 import { AtendimentoRequerente, type Interacao } from "./AtendimentoRequerente";
+import { PrepararPdfExterno } from "./PrepararPdfExterno";
 import { AssinaturasDocumento, type AssinaturaFeita, type PedidoAssinatura, type VersaoPdf } from "./AssinaturasDocumento";
 import { EnvioExterno, type ContatoEnvio, type EnvioOficio, type RespostaOficio } from "./EnvioExterno";
 import { GestaoProtocolo, type Representacao } from "./GestaoProtocolo";
@@ -101,9 +102,21 @@ export default async function Documento({ params, searchParams }: PageProps<"/[o
     supabase.from("contatos").select("id, nome, email, organizacao").eq("orgao_id", orgao.id).eq("ativo", true).not("email", "is", null).order("nome").limit(500),
     supabase.from("pdf_versoes").select("id, anexo_id, versao, sha256, tamanho, origem, criado_em").eq("documento_id", id).order("versao"),
     supabase.from("solicitacoes_assinatura")
-      .select("id, anexo_id, usuario_id, funcao, ordem, modalidade, situacao, motivo, prazo, solicitado_em, concluido_em").eq("documento_id", id).order("ordem").order("solicitado_em"),
+      .select("id, anexo_id, usuario_id, funcao, ordem, modalidade, situacao, motivo, prazo, solicitado_em, concluido_em, externo").eq("documento_id", id).order("ordem").order("solicitado_em"),
     supabase.from("assinaturas").select("id, solicitacao_id, anexo_id, nome, cpf, funcao, modalidade, criado_em, certificado").eq("documento_id", id).order("criado_em"),
   ]);
+
+  // Signatários externos possíveis (req. 139): usuários com cadastro na Central; o requerente primeiro.
+  const { data: perfisCentral } = await supabase.from("perfis_externos").select("usuario_id, nome, documento")
+    .eq("orgao_id", orgao.id).order("nome").limit(500);
+  const mascararDoc = (d: string) => d.length === 11 ? `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**` : `${d.slice(0, 2)}.***.***/${d.slice(8, 12)}-**`;
+  const externosAssinatura = (perfisCentral ?? [])
+    .sort((a, b) => Number(b.usuario_id === doc.requerente_id) - Number(a.usuario_id === doc.requerente_id))
+    .map((p) => ({
+      valor: `ext:${p.usuario_id}`, grupo: "Usuários externos (Central de Atendimento)",
+      rotulo: `${p.nome} · ${mascararDoc(p.documento)}${p.usuario_id === doc.requerente_id ? " · requerente" : ""}`,
+    }));
+  const nomeExterno = new Map((perfisCentral ?? []).map((p) => [p.usuario_id, p.nome]));
 
   const tipo = config.tipos.find((t) => t.id === doc.tipo_id)!;
   const preenchidos = await carregarPreenchidos(id);
@@ -552,11 +565,19 @@ export default async function Documento({ params, searchParams }: PageProps<"/[o
           podeResponder={podeEditar && !doc.arquivado_em} verCompleto={completo} />
       )}
 
+      {(() => {
+        // pedidos externos pendentes sem PDF congelado (a versão base vem logo após o pedido)
+        const alvos = [...new Set((pedidosAssin ?? []).filter((p) => p.externo && p.situacao === "pendente"
+          && !(versoesPdf ?? []).some((v) => v.anexo_id === p.anexo_id)).map((p) => p.anexo_id as string | null))];
+        return alvos.length > 0 && podeEditar ? <PrepararPdfExterno slug={slug} documentoId={doc.id} alvos={alvos} /> : null;
+      })()}
       <AssinaturasDocumento slug={slug} documentoId={doc.id} usuarioId={usuario.id} versoes={(versoesPdf ?? []) as VersaoPdf[]}
-        pedidos={((pedidosAssin ?? []) as Omit<PedidoAssinatura, "nome">[]).map((p) => ({ ...p, nome: equipe.find((e) => e.usuario_id === p.usuario_id)?.nome ?? "Usuário" }))}
+        pedidos={((pedidosAssin ?? []) as Omit<PedidoAssinatura, "nome">[]).map((p) => ({
+          ...p, nome: p.externo ? `${nomeExterno.get(p.usuario_id) ?? "Usuário externo"} (externo)` : equipe.find((e) => e.usuario_id === p.usuario_id)?.nome ?? "Usuário",
+        }))}
         assinaturas={(assinaturasFeitas ?? []) as AssinaturaFeita[]}
         anexosPdf={(anexos ?? []).filter((a) => !a.interacao_id && (a.tipo_mime === "application/pdf" || a.nome_arquivo.toLowerCase().endsWith(".pdf")))}
-        pessoas={opcoesPessoa} podePedir={podeEditar && !doc.arquivado_em} />
+        pessoas={[...opcoesPessoa.map((o) => ({ ...o, grupo: "Servidores" })), ...externosAssinatura]} podePedir={podeEditar && !doc.arquivado_em} />
 
       {(tipo.destinatario_externo || (envios ?? []).length > 0) && (
         <EnvioExterno slug={slug} documentoId={doc.id} envios={(envios ?? []) as EnvioOficio[]} respostas={(respostasOficio ?? []) as RespostaOficio[]}

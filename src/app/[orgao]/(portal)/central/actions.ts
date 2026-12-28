@@ -266,3 +266,17 @@ export async function revogarRepresentante(_: EstadoFormulario, dados: FormData)
   revalidatePath(`/${orgao.slug}/central`, "layout");
   return { ok: "Autorização encerrada." };
 }
+
+// Recusa de assinatura pelo signatário externo (req. 139): fica no histórico do documento.
+export async function recusarAssinaturaCentral(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const orgao = await orgaoDoFormulario(dados);
+  const usuario = await getUsuarioAtual();
+  if (!usuario) return { erro: "Entre na Central para continuar." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("encerrar_solicitacao_assinatura", {
+    p_solicitacao: texto(dados, "solicitacao"), p_situacao: "recusada", p_motivo: texto(dados, "motivo"),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${orgao.slug}/central/assinaturas`);
+  return { ok: "Assinatura recusada. O órgão vê o motivo no histórico do documento." };
+}

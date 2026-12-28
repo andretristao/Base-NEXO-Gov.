@@ -7,7 +7,7 @@ import { atributosAssinados, montarCms } from "@/lib/assinatura/cms";
 import { embutirCms, prepararPdf } from "@/lib/assinatura/pades";
 import { deBase64, garantirBase, gravarVersao, paraBase64, versaoAtual, type Solicitacao } from "@/lib/assinatura/servidor";
 import { verificarPdf } from "@/lib/assinatura/verificar";
-import { exigirAcessoOrgao } from "@/lib/dal";
+import type { Orgao } from "@/lib/tipos";
 import { mensagemErro } from "@/lib/erros";
 import { createClient } from "@/lib/supabase/server";
 import { origemAtual } from "@/lib/verificacao";
@@ -23,13 +23,17 @@ async function contexto() {
 
 async function carregarSolicitacao(supabase: Awaited<ReturnType<typeof createClient>>, id: string) {
   const { data } = await supabase.from("solicitacoes_assinatura")
-    .select("id, orgao_id, documento_id, anexo_id, usuario_id, funcao, ordem, modalidade, situacao").eq("id", id).maybeSingle();
+    .select("id, orgao_id, documento_id, anexo_id, usuario_id, funcao, ordem, modalidade, situacao, externo").eq("id", id).maybeSingle();
   return data as Solicitacao | null;
 }
 
-function revalidar(slug: string, documentoId?: string) {
-  revalidatePath(`/${slug}/painel/assinaturas`);
-  if (documentoId) revalidatePath(`/${slug}/painel/documentos/${documentoId}`);
+// Quem assina: servidor pela área restrita ou signatário externo pela Central (req. 139).
+// As rotas conferem o acesso e montam o ator; as regras de vez, 2FA e CPF ficam no banco.
+export type Ator = { slug: string; orgao: Orgao; usuarioId: string; externo: boolean };
+
+function revalidar(ator: Ator, documentoId?: string) {
+  revalidatePath(ator.externo ? `/${ator.slug}/central/assinaturas` : `/${ator.slug}/painel/assinaturas`);
+  if (documentoId) revalidatePath(`/${ator.slug}/painel/documentos/${documentoId}`);
 }
 
 export type ResultadoLote = { solicitacao: string; ok: boolean; mensagem: string };
@@ -37,8 +41,8 @@ export type ResultadoLote = { solicitacao: string; ok: boolean; mensagem: string
 // Assinatura eletrônica avançada (req. 137): conta pessoal com 2FA e confirmação do código do
 // autenticador no momento de assinar; registra o hash SHA-256 da versão assinada. Serve para
 // uma assinatura ou para um lote (req. 148, 149), com resultado por documento.
-export async function assinarAvancada(slug: string, solicitacoes: string[], codigo: string): Promise<{ erro?: string; resultados?: ResultadoLote[] }> {
-  const { orgao } = await exigirAcessoOrgao(slug);
+export async function assinarAvancada(ator: Ator, solicitacoes: string[], codigo: string): Promise<{ erro?: string; resultados?: ResultadoLote[] }> {
+  const { orgao, slug } = ator;
   if (!solicitacoes.length) return { erro: "Escolha ao menos um documento." };
   const supabase = await createClient();
   const { data: fatores } = await supabase.auth.mfa.listFactors();
@@ -54,7 +58,7 @@ export async function assinarAvancada(slug: string, solicitacoes: string[], codi
   for (const id of solicitacoes.slice(0, 50)) {
     try {
       const s = await carregarSolicitacao(supabase, id);
-      if (!s || s.situacao !== "pendente") { resultados.push({ solicitacao: id, ok: false, mensagem: "Pedido não está mais pendente." }); continue; }
+      if (!s || s.situacao !== "pendente" || s.usuario_id !== ator.usuarioId) { resultados.push({ solicitacao: id, ok: false, mensagem: "Pedido não está mais pendente." }); continue; }
       if (s.modalidade === "qualificada") { resultados.push({ solicitacao: id, ok: false, mensagem: "Este documento pede assinatura com certificado ICP-Brasil." }); continue; }
       const { versao } = await garantirBase(supabase, orgao, s, origem);
       const { error } = await supabase.rpc("registrar_assinatura", {
@@ -68,7 +72,7 @@ export async function assinarAvancada(slug: string, solicitacoes: string[], codi
       resultados.push({ solicitacao: id, ok: false, mensagem: (e as Error).message });
     }
   }
-  revalidar(slug);
+  revalidar(ator);
   for (const d of documentos) revalidatePath(`/${slug}/painel/documentos/${d}`);
   return { resultados };
 }
@@ -76,11 +80,11 @@ export async function assinarAvancada(slug: string, solicitacoes: string[], codi
 // Assinatura qualificada (req. 138, 141): o navegador manda a cadeia do certificado, o servidor
 // confere a cadeia ICP-Brasil e a revogação, reserva o campo no PDF e devolve os atributos que
 // a chave privada (que nunca sai do computador) vai assinar.
-export async function prepararQualificada(slug: string, solicitacaoId: string, cadeiaBase64: string[]): Promise<{ erro?: string; preparo?: string; atributos?: string; titular?: string }> {
-  const { orgao, usuario } = await exigirAcessoOrgao(slug);
+export async function prepararQualificada(ator: Ator, solicitacaoId: string, cadeiaBase64: string[]): Promise<{ erro?: string; preparo?: string; atributos?: string; titular?: string }> {
+  const { orgao } = ator;
   const supabase = await createClient();
   const s = await carregarSolicitacao(supabase, solicitacaoId);
-  if (!s || s.situacao !== "pendente" || s.usuario_id !== usuario.id) return { erro: "Pedido não está pendente para você." };
+  if (!s || s.situacao !== "pendente" || s.usuario_id !== ator.usuarioId) return { erro: "Pedido não está pendente para você." };
   if (s.modalidade === "avancada") return { erro: "Este pedido é de assinatura avançada." };
   if (!cadeiaBase64.length || cadeiaBase64.length > 10) return { erro: "Certificado não recebido." };
   try {
@@ -89,8 +93,9 @@ export async function prepararQualificada(slug: string, solicitacaoId: string, c
     const agora = new Date();
     const conferida = await conferirCadeia(cadeia, agora);
     if (!conferida.confiavel) return { erro: `Certificado não aceito: ${conferida.problemas.join("; ")}.` };
-    const { data: perfil } = await supabase.from("usuarios").select("cpf").eq("id", usuario.id).single();
-    if (perfil?.cpf && titular.cpf && perfil.cpf !== titular.cpf) return { erro: "O CPF do certificado não é o do seu cadastro." };
+    const { data: ident } = await supabase.rpc("identificacao_signatario", { p_orgao: orgao.id, p_externo: ator.externo });
+    const cpfCadastro = (ident as { cpf: string | null }[] | null)?.[0]?.cpf;
+    if (cpfCadastro && titular.cpf && cpfCadastro !== titular.cpf) return { erro: "O CPF do certificado não é o do seu cadastro." };
 
     const { bytes } = await garantirBase(supabase, orgao, s, await origemAtual());
     const preparado = await prepararPdf(bytes, {
@@ -109,15 +114,14 @@ export async function prepararQualificada(slug: string, solicitacaoId: string, c
   }
 }
 
-export async function concluirQualificada(slug: string, preparoId: string, assinaturaBase64: string): Promise<{ erro?: string; ok?: string }> {
-  await exigirAcessoOrgao(slug);
+export async function concluirQualificada(ator: Ator, preparoId: string, assinaturaBase64: string): Promise<{ erro?: string; ok?: string }> {
   const supabase = await createClient();
   const { data: preparo } = await supabase.from("assinatura_preparos")
     .select("id, solicitacao_id, pdf, inicio, fim, atributos, cadeia, titular, criado_em").eq("id", preparoId).maybeSingle();
   if (!preparo) return { erro: "Preparo da assinatura não encontrado. Tente de novo." };
   if (Date.now() - new Date(preparo.criado_em).getTime() > 15 * 60 * 1000) return { erro: "O preparo expirou. Tente de novo." };
   const s = await carregarSolicitacao(supabase, preparo.solicitacao_id);
-  if (!s) return { erro: "Pedido não encontrado." };
+  if (!s || s.usuario_id !== ator.usuarioId) return { erro: "Pedido não encontrado." };
   try {
     const cadeia = (preparo.cadeia as string[]).map(deBase64);
     const cms = montarCms(deBase64(preparo.atributos), deBase64(assinaturaBase64), cadeia);
@@ -134,7 +138,7 @@ export async function concluirQualificada(slug: string, preparoId: string, assin
       p_certificado: preparo.titular, p_cpf: titular.cpf, p_ip: ip, p_agente: agente,
     });
     if (error) return { erro: mensagemErro(error) };
-    revalidar(slug, s.documento_id);
+    revalidar(ator, s.documento_id);
     return { ok: "Assinado com certificado ICP-Brasil." };
   } catch (e) {
     return { erro: (e as Error).message };

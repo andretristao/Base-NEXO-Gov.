@@ -1259,7 +1259,9 @@ reset role;
 
 \echo '--- Complementares: alertas de prazo, satisfação e lista da Central'
 set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
-select set_config('teste.doc_alerta', (select id::text from public.documentos where orgao_id = :'P' and publicado_em is null and arquivado_em is null limit 1), false);
+-- documento que o editor e o administrador veem (escolha determinística)
+select set_config('teste.doc_alerta', (select id::text from public.documentos where orgao_id = :'P' and publicado_em is null and arquivado_em is null
+  and nivel_acesso <> 'sigiloso' and criado_por = '00000000-0000-0000-0000-00000000000a' order by criado_em, id limit 1), false);
 insert into public.alertas_prazo (orgao_id, documento_id, dias_antes, forma)
   values (:'P', current_setting('teste.doc_alerta')::uuid, 3, 'ambos');
 select 'editor vê o próprio alerta (esperado 1): ' || count(*) from public.meus_alertas_prazo(:'P');
@@ -1287,4 +1289,39 @@ select 'satisfação (esperado t t): ' || (s ? 'media') || ' ' || (jsonb_array_l
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
 \echo '(esperado erro: editor não vê satisfação consolidada)'
 select public.indicadores_satisfacao(:'P', current_date - 30, current_date);
+reset role;
+
+-- ===========================================================================
+\echo '--- Signatário externo na Central (062, 139)'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select set_config('teste.doc_ext', (select id::text from public.documentos where orgao_id = :'P' and id <> :'doc_of'
+  and publicado_em is null and arquivado_em is null and not exists (select 1 from public.pdf_versoes v where v.documento_id = documentos.id) limit 1), false);
+\echo '(esperado erro: externo sem cadastro na Central do órgão)'
+select public.solicitar_assinaturas(current_setting('teste.doc_ext')::uuid, null, '[{"usuario_id":"00000000-0000-0000-0000-0000000000f2","externo":true}]'::jsonb);
+select 'pedido externo criado (esperado 1): ' || public.solicitar_assinaturas(current_setting('teste.doc_ext')::uuid, null,
+  '[{"usuario_id":"00000000-0000-0000-0000-0000000000f1","externo":true,"funcao":"Requerente"}]'::jsonb);
+select set_config('teste.sol_ext', (select id::text from public.solicitacoes_assinatura where documento_id = current_setting('teste.doc_ext')::uuid and externo), false);
+select 'externo não ganhou acesso ao documento (esperado 0): ' || count(*) from public.documento_acessos where documento_id = current_setting('teste.doc_ext')::uuid and usuario_id = '00000000-0000-0000-0000-0000000000f1';
+\echo '(esperado erro: caminho de outro documento)'
+select public.congelar_pdf_base(current_setting('teste.doc_ext')::uuid, null, 'x/y/assinados/v1.pdf', repeat('b', 64), 10);
+select public.congelar_pdf_base(current_setting('teste.doc_ext')::uuid, null, :'P' || '/' || current_setting('teste.doc_ext') || '/assinados/base-v1.pdf', repeat('b', 64), 10) as ver_ext \gset
+select 'congelar de novo devolve a mesma versão (esperado t): ' || (public.congelar_pdf_base(current_setting('teste.doc_ext')::uuid, null, :'P' || '/' || current_setting('teste.doc_ext') || '/assinados/outra.pdf', repeat('c', 64), 10) = :'ver_ext');
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+\echo '(esperado erro: outro órgão não congela o PDF)'
+select public.congelar_pdf_base(current_setting('teste.doc_ext')::uuid, null, :'P' || '/' || current_setting('teste.doc_ext') || '/assinados/x.pdf', repeat('d', 64), 10);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal1"}';
+select 'externo lista o pedido na Central (esperado 1 t): ' || count(*) || ' ' || bool_and(versao_id = :'ver_ext') from public.central_minhas_assinaturas(:'P');
+select 'externo sem 2FA não está na vez (esperado f): ' || public.vez_de_assinar(current_setting('teste.sol_ext')::uuid);
+select 'externo não lê o documento (esperado 0): ' || count(*) from public.documentos where id = current_setting('teste.doc_ext')::uuid;
+select 'externo vê só a versão do seu pedido (esperado 1): ' || count(*) from public.pdf_versoes;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f1","aal":"aal2"}';
+select 'externo com 2FA está na vez (esperado t): ' || public.vez_de_assinar(current_setting('teste.sol_ext')::uuid);
+select public.registrar_assinatura(current_setting('teste.sol_ext')::uuid, 'avancada', :'ver_ext', repeat('e', 64), 11, null, null, '127.0.0.1', 'teste') is not null as assinou_ext \gset
+select 'externo assinou com o CPF do cadastro (esperado assinada 52998224725): ' || s.situacao || ' ' || a.cpf
+  from public.solicitacoes_assinatura s join public.assinaturas a on a.solicitacao_id = s.id where s.id = current_setting('teste.sol_ext')::uuid;
+select 'avançada assina a própria versão base (esperado 1): ' || count(*) from public.pdf_versoes;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000000f2","aal":"aal2"}';
+select 'outro externo não vê o pedido (esperado 0 0): ' || (select count(*) from public.central_minhas_assinaturas(:'P')) || ' ' || (select count(*) from public.pdf_versoes);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'histórico marca o externo (esperado 1): ' || count(*) from public.tramitacoes where documento_id = current_setting('teste.doc_ext')::uuid and tipo = 'assinatura' and despacho like '%signatário externo%';
 reset role;
