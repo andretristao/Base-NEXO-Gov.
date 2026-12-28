@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Campo, CampoSelecao, Formulario } from "@/components/Formulario";
+import { carregarClassificacoes, opcoesClassificacao } from "@/lib/classificacao";
 import { SeletorSetor, SeletorSetores } from "@/components/SeletorSetores";
 import { EditorTexto } from "@/components/EditorTexto";
 import { exigirAcessoOrgao } from "@/lib/dal";
@@ -62,6 +63,7 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
   const formulariosAtivos = (await carregarFormularios(orgao.id)).filter((f) => f.ativo);
   const mapaFormularios = Object.fromEntries(formulariosAtivos.map((f) => [f.id, { nome: f.nome, descricao: f.descricao, campos: f.campos }]));
   const porAssunto = Object.fromEntries((assuntos ?? []).filter((a) => a.formulario_id && mapaFormularios[a.formulario_id]).map((a) => [a.id, a.formulario_id as string]));
+  const plano = opcoesClassificacao(await carregarClassificacoes(orgao.id));
   const { data: perfilUsuario } = await supabase.from("usuarios").select("nome, email, cpf").eq("id", usuario.id).maybeSingle();
 
   // Documento complementar (?origem=id): aproveita os dados do processo de origem (req. 096).
@@ -139,6 +141,11 @@ export default async function NovoDocumento({ params, searchParams }: PageProps<
               defaultValue={r("assunto_id") ?? origem?.assunto_id ?? ""}
               opcoes={(assuntos ?? []).map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
           </div>
+          {plano.length > 0 && (
+            <CampoSelecao id="classificacao_id" rotulo="Classificação documental (plano de classificação)" vazio="Automática, pelas regras do plano"
+              defaultValue={r("classificacao_id") ?? ""} opcoes={plano}
+              ajuda="Sem escolha, o sistema aplica a regra do assunto, do tipo ou do serviço." />
+          )}
 
           <FormularioDoDocumento formularios={mapaFormularios} porAssunto={porAssunto}
             doTipo={tipo.formulario_id && mapaFormularios[tipo.formulario_id] ? tipo.formulario_id : null}

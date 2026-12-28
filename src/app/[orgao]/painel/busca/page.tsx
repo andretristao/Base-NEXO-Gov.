@@ -6,6 +6,7 @@ import { exigirAcessoOrgao } from "@/lib/dal";
 import { arvoreSetores, formatarData, identificacao, situacaoDocumento } from "@/lib/protocolo";
 import { carregarAssuntos, carregarConfiguracao, carregarEtiquetas, carregarPermissoes, carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
+import { carregarClassificacoes, opcoesClassificacao } from "@/lib/classificacao";
 
 export const metadata: Metadata = { title: "Busca avançada" };
 
@@ -28,9 +29,9 @@ export default async function BuscaAvancada({ params, searchParams }: PageProps<
   const { orgao, usuario, papel } = await exigirAcessoOrgao(slug);
   const f = await searchParams;
   const ler = (k: string) => (typeof f[k] === "string" ? (f[k] as string).trim() : "");
-  const [config, assuntos, etiquetas, pessoas, permissoes] = await Promise.all([
+  const [config, assuntos, etiquetas, pessoas, permissoes, plano] = await Promise.all([
     carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarEtiquetas(orgao.id),
-    carregarPessoas(orgao.id), carregarPermissoes(orgao.id, usuario.id, papel),
+    carregarPessoas(orgao.id), carregarPermissoes(orgao.id, usuario.id, papel), carregarClassificacoes(orgao.id),
   ]);
 
   const escopo = ler("escopo") === "setor" ? "setor" : "todos";
@@ -38,7 +39,7 @@ export default async function BuscaAvancada({ params, searchParams }: PageProps<
   const filtros = {
     termo: ler("termo"), de: ler("de"), ate: ler("ate"), tipo: ler("tipo"), assunto: ler("assunto"), assunto_id: ler("assunto_id"),
     etapa: ler("etapa"), situacao: ler("situacao"), setor: ler("setor"), usuario: ler("usuario"), numero: ler("numero"),
-    ano: ler("ano"), etiqueta: ler("etiqueta"), interessado: ler("interessado"),
+    ano: ler("ano"), etiqueta: ler("etiqueta"), interessado: ler("interessado"), classificacao: ler("classificacao"),
   };
   const pesquisou = Object.values(filtros).some(Boolean) || ler("buscar") === "1";
   const data = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
@@ -65,6 +66,7 @@ export default async function BuscaAvancada({ params, searchParams }: PageProps<
       p_etiqueta: filtros.etiqueta || null,
       p_interessado: filtros.interessado || null,
       p_limite: 200,
+      p_classificacao: filtros.classificacao || null,
     });
     if (error) erro = "Não foi possível buscar. Revise os termos (use palavras inteiras).";
     resultados = (linhas ?? []) as Linha[];
@@ -121,6 +123,10 @@ export default async function BuscaAvancada({ params, searchParams }: PageProps<
           <Campo id="assunto" rotulo="Assunto (texto livre)" defaultValue={filtros.assunto} />
           <CampoSelecao id="assunto_id" rotulo="Assunto (lista)" vazio="Todos" defaultValue={filtros.assunto_id}
             opcoes={assuntos.map((a) => ({ valor: a.id, rotulo: a.pai_id ? `— ${a.nome}` : a.nome }))} />
+          {plano.length > 0 && (
+            <CampoSelecao id="classificacao" rotulo="Classificação documental" vazio="Todas" defaultValue={filtros.classificacao}
+              opcoes={opcoesClassificacao(plano, false)} ajuda="Inclui os níveis abaixo da classificação escolhida." />
+          )}
           <CampoSelecao id="etapa" rotulo="Etapa de tramitação" vazio="Todas" defaultValue={filtros.etapa}
             opcoes={config.etapas.map((e) => ({ valor: e.id, rotulo: e.nome, grupo: fluxoNome.get(e.fluxo_id) }))} />
           <CampoSelecao id="setor" rotulo="Setor participante" vazio="Todos" defaultValue={filtros.setor} opcoes={opcoesSetor}

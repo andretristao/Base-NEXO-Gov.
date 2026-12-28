@@ -34,6 +34,12 @@ const TABELAS: Record<string, Record<string, TipoCampo>> = {
   feriados: { data: "texto", descricao: "texto", tipo: "texto" },
   carta_categorias: { nome: "texto", descricao: "opcional", icone: "texto", ordem: "numero", ativo: "booleano" },
   carta_publicos: { nome: "texto", ordem: "numero", ativo: "booleano" },
+  classificacoes: {
+    codigo: "texto", descricao: "texto", pai_id: "opcional", observacao: "opcional", ativo: "booleano", desativado_motivo: "opcional",
+  },
+  classificacao_regras: {
+    classificacao_id: "texto", assunto_id: "opcional", tipo_id: "opcional", servico_id: "opcional", prioridade: "numero", ativo: "booleano",
+  },
 };
 
 function lerCampos(tabela: string, dados: FormData) {
@@ -145,4 +151,17 @@ export async function carregarFeriadosNacionais(_: EstadoFormulario, dados: Form
   if (error) return { erro: mensagemErro(error) };
   revalidatePath(`/${slug}/painel/configuracao/calendario`);
   return { ok: `${data ?? 0} data(s) de ${ano} incluída(s). Inclua também os feriados municipais e estaduais.` };
+}
+
+// Aplica as regras do plano aos documentos registrados antes dele (req. 163d).
+export async function classificarAnteriores(_: EstadoFormulario, dados: FormData): Promise<EstadoFormulario> {
+  const slug = String(dados.get("orgao") ?? "");
+  const { orgao } = await exigirAcessoOrgao(slug, ["administrador"]);
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("classificar_documentos_anteriores", {
+    p_orgao: orgao.id, p_justificativa: String(dados.get("justificativa") ?? ""),
+  });
+  if (error) return { erro: mensagemErro(error) };
+  revalidatePath(`/${slug}/painel/configuracao/classificacao`);
+  return { ok: `${data ?? 0} documento(s) classificado(s). Cada um registra a operação no histórico.` };
 }

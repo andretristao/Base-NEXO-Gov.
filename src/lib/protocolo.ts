@@ -88,6 +88,7 @@ export const rotuloMovimentacao: Record<string, string> = {
   vinculo: "Vínculo",
   avaliacao_anexo: "Avaliação de anexo",
   nota: "Nota interna",
+  classificacao: "Classificação documental",
 };
 export type FaseSessao = { id: string; nome: string; ordem: number; ativo: boolean };
 
