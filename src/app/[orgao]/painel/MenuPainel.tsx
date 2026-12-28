@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icone, type NomeIcone } from "@/components/Icone";
 
-export type ItemMenu = { href: string; rotulo: string; icone: NomeIcone };
+export type ItemMenu = { href: string; rotulo: string; icone: NomeIcone; contador?: number; contadorRotulo?: string };
 export type GrupoMenu = { titulo?: string; itens: ItemMenu[] };
 
 // Menu lateral da área restrita, no estilo do wp-admin. Marca a página atual
@@ -37,6 +37,12 @@ export function MenuPainel({ grupos }: { grupos: GrupoMenu[] }) {
                   >
                     <Icone nome={i.icone} />
                     {i.rotulo}
+                    {!!i.contador && (
+                      <span className="ml-auto rounded-full bg-white px-2 text-xs font-bold leading-5 text-[#1d2327]">
+                        {i.contador > 99 ? "99+" : i.contador}
+                        <span className="sr-only"> {i.contadorRotulo ?? "pendentes"}</span>
+                      </span>
+                    )}
                   </Link>
                 </li>
               );

@@ -1230,3 +1230,29 @@ set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"a
 \echo '(esperado erro: auditor não reclassifica)'
 select public.reclassificar_documento(:'doc_wf', :'cl_110', 'Auditor tentando');
 reset role;
+
+\echo '--- F6b: indicadores e pendências'
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+select 'indicadores do órgão (esperado t t t): ' || ((i -> 'quantitativos' ->> 'criados')::int > 0) || ' '
+  || ((i -> 'quantitativos' ->> 'concluidos')::int >= 1) || ' ' || (jsonb_array_length(i -> 'evolucao') = extract(month from current_date)::int)
+  from (select public.indicadores_gerenciais(:'P', date_trunc('year', now())::date, current_date) as i) x;
+select 'filtro por tipo reduz (esperado t): ' || (
+  (public.indicadores_gerenciais(:'P', current_date - 30, current_date, null, :'t_mem') -> 'quantitativos' ->> 'criados')::int
+  <= (public.indicadores_gerenciais(:'P', current_date - 30, current_date) -> 'quantitativos' ->> 'criados')::int);
+select 'assinaturas e estrutura presentes (esperado t t): ' || (i -> 'assinaturas' ? 'tempo_medio_horas') || ' ' || ((i -> 'estrutura' ->> 'servidores')::int >= 2)
+  from (select public.indicadores_gerenciais(:'P', current_date - 30, current_date) as i) x;
+\echo '(esperado erro: período invertido)'
+select public.indicadores_gerenciais(:'P', current_date, current_date - 1);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000e","aal":"aal2"}';
+select 'auditor vê indicadores (esperado t): ' || (public.indicadores_gerenciais(:'P', current_date - 30, current_date) is not null);
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}';
+\echo '(esperado erro: editor não vê indicadores consolidados)'
+select public.indicadores_gerenciais(:'P', current_date - 30, current_date);
+select 'pendências do editor só do que ele vê (esperado t): ' || not exists (
+  select 1 from public.minhas_pendencias(:'P') p where not exists (select 1 from public.documentos d where d.id = p.id));
+select 'contadores do menu (esperado t): ' || (c ? 'nao_lidos' and c ? 'assinaturas' and c ? 'prazos_vencidos' and c ? 'chamados') from (select public.contadores_painel(:'P') as c) x;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000c","aal":"aal2"}';
+\echo '(esperado erro: outro órgão não vê indicadores)'
+select public.indicadores_gerenciais(:'P', current_date - 30, current_date);
+select 'outro órgão sem pendências daqui (esperado 0): ' || count(*) from public.minhas_pendencias(:'P');
+reset role;
