@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Campo, Formulario } from "@/components/Formulario";
+import { carregarMeusAlertas } from "@/lib/alertas";
 import { formatarDataHora, tempoDecorrido } from "@/lib/protocolo";
 import { carregarPessoas } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
@@ -68,6 +69,7 @@ export async function PainelPendencias({ slug, orgaoId, usuarioId, podeEditar, d
       : Promise.resolve({ data: [] }),
   ]);
   const pessoas = pedidasBrutas(enviadas.data) ? new Map((await carregarPessoas(orgaoId)).map((x) => [x.usuario_id, x.nome])) : new Map<string, string>();
+  const alertas = await carregarMeusAlertas(supabase, slug, orgaoId);
   const pendencias = (pend.data ?? []) as Pendencia[];
   const naoLidos = pendencias.filter((p) => p.nao_lido);
   const providencia = pendencias;
@@ -209,6 +211,22 @@ export async function PainelPendencias({ slug, orgaoId, usuarioId, podeEditar, d
             {!listaPrazos.length && !docsComPrazo.length && <li className="text-texto-suave">Nenhum prazo no período.</li>}
           </ul>
         </Bloco>
+
+        {alertas.length > 0 && (
+          <Bloco id="pend-alertas" titulo="Meus alertas de vencimento" total={alertas.length}>
+            <ul className="mt-3 space-y-2 text-sm">
+              {alertas.map((a) => (
+                <li key={a.id} className={`border-l-2 pl-3 ${a.vence_em! < hoje ? "border-erro" : "border-orgao"}`}>
+                  <Link href={`${base}/documentos/${a.documento_id}`} className="font-semibold">{a.protocolo}</Link>
+                  <span className={`ml-2 text-xs font-semibold ${a.vence_em! < hoje ? "text-erro" : ""}`}>
+                    {a.descricao} {a.vence_em! < hoje ? "venceu em" : "vence em"} {br(a.vence_em!)}
+                  </span>
+                  <span className="block truncate text-texto-suave">{a.assunto}</span>
+                </li>
+              ))}
+            </ul>
+          </Bloco>
+        )}
 
         <Bloco id="pend-comunicados" titulo="Comunicados e avisos à espera de ciência" total={avisos.length}>
           <ul className="mt-3 space-y-3 text-sm">

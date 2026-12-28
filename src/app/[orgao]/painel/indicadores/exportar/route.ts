@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { exigirAcessoOrgao } from "@/lib/dal";
-import { carregarIndicadores, csvIndicadores, htmlIndicadores, lerFiltros, tabelasIndicadores, xlsxIndicadores } from "@/lib/indicadores";
+import { carregarIndicadores, carregarSatisfacao, csvIndicadores, htmlIndicadores, lerFiltros, tabelasIndicadores, xlsxIndicadores } from "@/lib/indicadores";
 import { gerarPdf } from "@/lib/pdf/gerar";
 import { carregarRecursos } from "@/lib/pdf/recursos";
 import { formatarDataExtenso, formatarDataHora } from "@/lib/protocolo";
@@ -16,8 +16,9 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/painel/i
   const p = Object.fromEntries(req.nextUrl.searchParams.entries());
   const filtros = lerFiltros(p);
   const formato = p.formato === "xlsx" || p.formato === "pdf" ? p.formato : "csv";
-  const [{ dados, erro }, config, assuntos, pessoas] = await Promise.all([
+  const [{ dados, erro }, config, assuntos, pessoas, satisfacao] = await Promise.all([
     carregarIndicadores(orgao.id, filtros), carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarPessoas(orgao.id),
+    carregarSatisfacao(orgao.id, filtros),
   ]);
   if (!dados) return new NextResponse(erro ?? "Não foi possível calcular os indicadores.", { status: 400 });
 
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/painel/i
     filtros.assunto && `Assunto: ${assuntos.find((a) => a.id === filtros.assunto)?.nome ?? "—"}`,
     filtros.usuario && `Usuário: ${pessoas.find((x) => x.usuario_id === filtros.usuario)?.nome ?? "—"}`,
   ].filter(Boolean).join(" · ");
-  const tabelas = tabelasIndicadores(dados);
+  const tabelas = tabelasIndicadores(dados, satisfacao);
   const nome = `indicadores-${slug}-${filtros.de}-a-${filtros.ate}`;
   const supabase = await createClient();
   await supabase.rpc("registrar_evento", { p_orgao: orgao.id, p_acao: "exportacao_indicadores", p_detalhes: { ...filtros, formato } });

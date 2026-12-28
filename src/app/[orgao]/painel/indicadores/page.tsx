@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Campo, CampoSelecao } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import {
-  CRITERIOS, bytesLegiveis, capacidadeArmazenamentoGb, carregarIndicadores, horasLegiveis, lerFiltros, numero, type Indicadores,
+  CRITERIOS, bytesLegiveis, capacidadeArmazenamentoGb, carregarIndicadores, carregarSatisfacao, horasLegiveis, lerFiltros, numero, type Indicadores,
 } from "@/lib/indicadores";
 import { arvoreSetores } from "@/lib/protocolo";
 import { carregarAssuntos, carregarConfiguracao, carregarPessoas } from "@/lib/protocolo-dados";
@@ -43,8 +43,9 @@ export default async function PainelIndicadores({ params, searchParams }: PagePr
   const { orgao: slug } = await params;
   const { orgao } = await exigirAcessoOrgao(slug, ["administrador", "gestor", "auditor"]);
   const filtros = lerFiltros(await searchParams);
-  const [config, assuntos, pessoas, { dados, erro }] = await Promise.all([
+  const [config, assuntos, pessoas, { dados, erro }, sat] = await Promise.all([
     carregarConfiguracao(orgao.id), carregarAssuntos(orgao.id), carregarPessoas(orgao.id), carregarIndicadores(orgao.id, filtros),
+    carregarSatisfacao(orgao.id, filtros),
   ]);
   const consulta = new URLSearchParams(Object.entries(filtros).filter(([, v]) => v)).toString();
   const base = `/${slug}/painel/indicadores/exportar?${consulta}`;
@@ -196,6 +197,52 @@ export default async function PainelIndicadores({ params, searchParams }: PagePr
               <p className="mt-1 text-xs text-texto-suave">Mostra os últimos 15 dias do período; a exportação traz todos.</p>
             </section>
           </div>
+          {sat && (
+            <section aria-labelledby="titulo-satisf" className="mt-8 rounded-lg border border-borda bg-fundo p-5">
+              <h2 id="titulo-satisf" className="text-lg font-semibold">Satisfação dos usuários externos</h2>
+              <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
+                <div><dt className="text-texto-suave">Avaliações recebidas</dt><dd className="text-2xl font-bold">{numero(sat.total)}</dd></div>
+                <div><dt className="text-texto-suave">Nota média (1 a 5)</dt><dd className="text-2xl font-bold">{sat.media == null ? "—" : numero(sat.media, 2)}</dd></div>
+                <div><dt className="text-texto-suave">Satisfeitos (notas 4 e 5)</dt><dd className="text-2xl font-bold">{sat.satisfeitos_percentual == null ? "—" : `${numero(sat.satisfeitos_percentual, 1)}%`}</dd></div>
+              </dl>
+              <div className="mt-4 grid gap-6 lg:grid-cols-3">
+                <div>
+                  <h3 className="font-semibold">Distribuição das notas</h3>
+                  <Barras titulo="Distribuição das notas" itens={sat.distribuicao.map((x) => ({ rotulo: `Nota ${x.nota}`, valor: x.quantidade }))} />
+                </div>
+                <div>
+                  <h3 className="font-semibold">Por assunto</h3>
+                  <ul className="mt-3 space-y-1 text-sm">
+                    {sat.por_assunto.map((x) => <li key={x.assunto}>{x.assunto}: <strong>{numero(x.media, 1)}</strong> ({x.quantidade})</li>)}
+                    {!sat.por_assunto.length && <li className="text-texto-suave">Sem avaliações no período.</li>}
+                  </ul>
+                  <h3 className="mt-4 font-semibold">Por mês</h3>
+                  <ul className="mt-2 space-y-1 text-sm">
+                    {sat.por_mes.map((x) => <li key={x.mes}>{x.mes.split("-").reverse().join("/")}: <strong>{numero(x.media, 1)}</strong> ({x.quantidade})</li>)}
+                  </ul>
+                </div>
+                <div>
+                  <h3 className="font-semibold">Por setor responsável</h3>
+                  <ul className="mt-3 space-y-1 text-sm">
+                    {sat.por_setor.map((x) => <li key={x.setor}>{x.setor}: <strong>{numero(x.media, 1)}</strong> ({x.quantidade})</li>)}
+                  </ul>
+                </div>
+              </div>
+              {sat.comentarios.length > 0 && (
+                <>
+                  <h3 className="mt-5 font-semibold">Comentários recentes</h3>
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {sat.comentarios.map((c) => (
+                      <li key={c.documento_id} className="border-l-2 border-orgao pl-3">
+                        <a href={`/${slug}/painel/documentos/${c.documento_id}`}>{c.protocolo}</a> · nota {c.nota}
+                        <span className="block text-texto-suave">“{c.comentario}”</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          )}
         </>
       )}
 

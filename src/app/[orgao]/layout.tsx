@@ -15,7 +15,7 @@ export default async function LayoutOrgao({ children, params }: LayoutProps<"/[o
   const orgao = await exigirOrgao(slug);
 
   return (
-    <div className="tema-orgao flex flex-1 flex-col" style={{ "--cor-orgao": orgao.cor_primaria } as CSSProperties}>
+    <div className="tema-orgao flex flex-1 flex-col" style={{ "--cor-orgao": orgao.cor_primaria, ...(orgao.cor_secundaria ? { "--cor-orgao-2": orgao.cor_secundaria } : {}) } as CSSProperties}>
       {children}
       <VLibras />
     </div>

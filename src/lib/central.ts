@@ -117,6 +117,7 @@ export type ItemMeusProtocolos = {
   concluido: boolean;
   respostas_novas: number;
   vence_em: string | null;
+  anexos: number;
 };
 
 export const ROTULO_FORMA: Record<FormaServico, string> = {
