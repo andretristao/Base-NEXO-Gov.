@@ -2,6 +2,7 @@ import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
 import { conferirCadeia, lerTitular, type ResultadoCadeia, type Titular } from "./certificado";
 import { hex, paraArrayBuffer, sha256 } from "./cms";
+import { POLITICAS_PADES } from "./politicas";
 
 // Verificação das assinaturas PAdES de um PDF (req. 142): integridade do trecho assinado,
 // autenticidade da assinatura, cadeia ICP-Brasil, revogação e cobertura do arquivo.
@@ -10,7 +11,24 @@ export type AssinaturaVerificada = {
   campo: number; titular: Titular | null; data: string | null; motivo: string | null;
   integra: boolean; autentica: boolean; cobreArquivoInteiro: boolean; bytesCobertos: number;
   cadeia: ResultadoCadeia | null; valida: boolean; problemas: string[];
+  // política de assinatura declarada (AD-RB etc.) e elementos temporais disponíveis
+  politica: { oid: string; nome: string | null; hashConfere: boolean | null; vigente: boolean | null } | null;
+  carimboDoTempo: boolean;
 };
+
+// Lê o atributo signature-policy-identifier e confere com a LPA da ICP-Brasil.
+function lerPolitica(valor: asn1js.AsnType | undefined, quando: Date): AssinaturaVerificada["politica"] {
+  if (!(valor instanceof asn1js.Sequence)) return null;
+  const [oidBloco, hashBloco] = valor.valueBlock.value;
+  if (!(oidBloco instanceof asn1js.ObjectIdentifier)) return null;
+  const oid = oidBloco.valueBlock.toString();
+  const conhecida = POLITICAS_PADES.find((p) => p.oid === oid);
+  const hashDeclarado = hashBloco instanceof asn1js.Sequence ? hashBloco.valueBlock.value[1] : undefined;
+  const hashConfere = conhecida && hashDeclarado instanceof asn1js.OctetString
+    ? hex(hashDeclarado.valueBlock.valueHexView) === conhecida.sha256 : null;
+  const dia = quando.toISOString().slice(0, 10);
+  return { oid, nome: conhecida?.nome ?? null, hashConfere, vigente: conhecida ? dia >= conhecida.inicio && dia <= conhecida.fim : null };
+}
 export type ResultadoVerificacao = { sha256: string; tamanho: number; assinaturas: AssinaturaVerificada[]; valido: boolean };
 
 const latin1 = new TextDecoder("latin1");
@@ -71,7 +89,7 @@ async function verificarUma(pdf: Uint8Array, faixa: number[], dicionario: string
   const base: AssinaturaVerificada = {
     campo, titular: null, data: lerData(textoPdf(dicionario, "M") ?? ""), motivo: textoPdf(dicionario, "Reason"),
     integra: false, autentica: false, cobreArquivoInteiro: c + d === pdf.length && a === 0, bytesCobertos: c + d,
-    cadeia: null, valida: false, problemas,
+    cadeia: null, valida: false, problemas, politica: null, carimboDoTempo: false,
   };
   if (a !== 0 || b <= 0 || c <= b || c + d > pdf.length) { problemas.push("faixa de bytes da assinatura inválida"); return base; }
   const textoHex = latin1.decode(pdf.subarray(b + 1, c - 1)).replace(/[^0-9a-fA-F]/g, "");
@@ -102,6 +120,9 @@ async function verificarUma(pdf: Uint8Array, faixa: number[], dicionario: string
   if (!base.integra) problemas.push("o documento foi alterado depois da assinatura");
   const hora = atributos.find((x) => x.type === "1.2.840.113549.1.9.5")?.values[0] as asn1js.UTCTime | undefined;
   if (!base.data && hora) base.data = hora.toDate().toISOString();
+  base.politica = lerPolitica(atributos.find((x) => x.type === "1.2.840.113549.1.9.16.2.15")?.values[0], base.data ? new Date(base.data) : new Date());
+  if (base.politica?.hashConfere === false) problemas.push("o hash da política de assinatura não confere com a LPA da ICP-Brasil");
+  base.carimboDoTempo = (signer.unsignedAttrs?.attributes ?? []).some((x) => x.type === "1.2.840.113549.1.9.16.2.14");
 
   if (signer.signedAttrs) {
     const der = new Uint8Array(signer.signedAttrs.encodedValue.byteLength ? signer.signedAttrs.encodedValue : signer.signedAttrs.toSchema().toBER(false));

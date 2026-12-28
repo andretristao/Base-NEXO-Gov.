@@ -6,6 +6,7 @@ type Cadeia = { confiavel: boolean; icpBrasil: boolean; raiz: string | null; cad
 type Assinatura = {
   campo: number; titular: { nome: string; cpf: string | null; cnpj: string | null; emissor: string; validoAte: string } | null;
   data: string | null; motivo: string | null; integra: boolean; autentica: boolean; cobreArquivoInteiro: boolean; cadeia: Cadeia | null; valida: boolean; problemas: string[];
+  politica: { oid: string; nome: string | null; hashConfere: boolean | null; vigente: boolean | null } | null; carimboDoTempo: boolean;
 };
 type Registro = { orgao: string; tipo: string; numero: number; ano: number; protocolo: string; versao: number; ultima: boolean;
   anexo: string | null; assinaturas: { nome: string; funcao: string; modalidade: string; em: string; cpf: string | null; nesta_versao: boolean }[] };
@@ -82,6 +83,12 @@ export function ConferirPdf() {
                 <dt className="font-semibold">Cadeia de certificação</dt>
                 <dd>{a.cadeia?.raiz ? `${a.cadeia.cadeia.join(" → ")} → ${a.cadeia.raiz}${a.cadeia.icpBrasil ? " (ICP-Brasil)" : " (raiz de teste)"}` : "Não chega a uma raiz ICP-Brasil"}</dd>
                 {a.titular && <><dt className="font-semibold">Emissor e validade</dt><dd>{a.titular.emissor}, válido até {dataHora(a.titular.validoAte)}</dd></>}
+                <dt className="font-semibold">Política de assinatura</dt>
+                <dd>{a.politica
+                  ? `${a.politica.nome ?? "Política não listada na LPA ICP-Brasil"} (OID ${a.politica.oid})${a.politica.hashConfere === true ? ", hash confere com a LPA" : a.politica.hashConfere === false ? ", HASH NÃO CONFERE" : ""}${a.politica.vigente === false ? ", fora da vigência" : ""}`
+                  : "Não declarada (assinatura PAdES básica)"}</dd>
+                <dt className="font-semibold">Referência temporal</dt>
+                <dd>{a.carimboDoTempo ? "Carimbo do tempo presente na assinatura" : "Sem carimbo do tempo: vale a data declarada e, quando houver, o registro da plataforma abaixo"}</dd>
                 <dt className="font-semibold">Revogação</dt><dd>{revogacao[a.cadeia?.revogacao ?? "nao_verificado"]}{a.cadeia?.detalheRevogacao ? `: ${a.cadeia.detalheRevogacao}` : ""}</dd>
                 {a.problemas.length > 0 && <><dt className="font-semibold">Problemas</dt><dd className="text-erro">{a.problemas.join("; ")}</dd></>}
               </dl>
