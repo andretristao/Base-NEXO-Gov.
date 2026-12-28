@@ -29,9 +29,9 @@ function carregarForge(): Promise<Forge> {
   return forgeCarregando;
 }
 
-async function chamar<T extends { erro?: string }>(slug: string, corpo: object): Promise<T> {
+async function chamar<T extends { erro?: string }>(endereco: string, corpo: object): Promise<T> {
   try {
-    const r = await fetch(`/${slug}/painel/assinaturas/assinar`, {
+    const r = await fetch(endereco, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo),
     });
     if (!r.headers.get("content-type")?.includes("application/json")) {
@@ -43,7 +43,9 @@ async function chamar<T extends { erro?: string }>(slug: string, corpo: object):
   }
 }
 
-export function PainelAssinaturas({ slug, itens }: { slug: string; itens: ItemFila[] }) {
+// externo: signatário da Central de Atendimento (req. 139), que assina pela rota da Central.
+export function PainelAssinaturas({ slug, itens, externo = false }: { slug: string; itens: ItemFila[]; externo?: boolean }) {
+  const endereco = externo ? `/${slug}/central/assinaturas/assinar` : `/${slug}/painel/assinaturas/assinar`;
   const router = useRouter();
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set(itens.filter((i) => i.naVez).map((i) => i.id)));
   const [codigo, setCodigo] = useState("");
@@ -64,7 +66,7 @@ export function PainelAssinaturas({ slug, itens }: { slug: string; itens: ItemFi
 
   async function avancada() {
     setOcupado(true); setAviso(""); setResultados([]);
-    const r = await chamar<{ erro?: string; resultados?: ResultadoLote[] }>(slug, { acao: "avancada", solicitacoes: escolhidos.map((i) => i.id), codigo });
+    const r = await chamar<{ erro?: string; resultados?: ResultadoLote[] }>(endereco, { acao: "avancada", solicitacoes: escolhidos.map((i) => i.id), codigo });
     if (r.erro) setAviso(r.erro);
     else { setResultados(r.resultados ?? []); setCodigo(""); }
     setOcupado(false);
@@ -107,12 +109,12 @@ export function PainelAssinaturas({ slug, itens }: { slug: string; itens: ItemFi
     const saida: ResultadoLote[] = [];
     for (const item of escolhidos) {
       if (item.modalidade === "avancada") { saida.push({ solicitacao: item.id, ok: false, mensagem: "Este pedido é de assinatura avançada." }); continue; }
-      const prep = await chamar<{ erro?: string; preparo?: string; atributos?: string }>(slug, { acao: "preparar", solicitacao: item.id, cadeia: certificado.cadeia });
+      const prep = await chamar<{ erro?: string; preparo?: string; atributos?: string }>(endereco, { acao: "preparar", solicitacao: item.id, cadeia: certificado.cadeia });
       if (prep.erro || !prep.preparo || !prep.atributos) { saida.push({ solicitacao: item.id, ok: false, mensagem: prep.erro ?? "Falha ao preparar." }); setResultados([...saida]); continue; }
       const md = forge.md.sha256.create();
       md.update(atob(prep.atributos));
       const assinatura = paraBase64(chave.sign(md));
-      const fim = await chamar<{ erro?: string; ok?: string }>(slug, { acao: "concluir", preparo: prep.preparo, assinatura });
+      const fim = await chamar<{ erro?: string; ok?: string }>(endereco, { acao: "concluir", preparo: prep.preparo, assinatura });
       saida.push({ solicitacao: item.id, ok: !fim.erro, mensagem: fim.erro ?? fim.ok ?? "Assinado." });
       setResultados([...saida]);
     }

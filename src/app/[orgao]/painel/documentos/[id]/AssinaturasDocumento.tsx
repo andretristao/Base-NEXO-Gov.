@@ -7,6 +7,7 @@ export type VersaoPdf = { id: string; anexo_id: string | null; versao: number; s
 export type PedidoAssinatura = {
   id: string; anexo_id: string | null; usuario_id: string; nome: string; funcao: string; ordem: number; modalidade: string;
   situacao: "pendente" | "assinada" | "recusada" | "cancelada"; motivo: string | null; prazo: string | null; solicitado_em: string; concluido_em: string | null;
+  externo?: boolean;
 };
 export type AssinaturaFeita = { id: string; solicitacao_id: string | null; anexo_id: string | null; nome: string; cpf: string | null; funcao: string | null; modalidade: string; criado_em: string; certificado: { emissor?: string } | null };
 
@@ -18,7 +19,7 @@ const LINHAS = 4;
 // situação de cada um, versões assinadas para baixar e elementos de verificação.
 export function AssinaturasDocumento({ slug, documentoId, usuarioId, versoes, pedidos, assinaturas, anexosPdf, pessoas, podePedir }: {
   slug: string; documentoId: string; usuarioId: string; versoes: VersaoPdf[]; pedidos: PedidoAssinatura[]; assinaturas: AssinaturaFeita[];
-  anexosPdf: { id: string; nome_arquivo: string }[]; pessoas: { valor: string; rotulo: string }[]; podePedir: boolean;
+  anexosPdf: { id: string; nome_arquivo: string }[]; pessoas: { valor: string; rotulo: string; grupo?: string }[]; podePedir: boolean;
 }) {
   const nomeAlvo = (anexo: string | null) => anexo ? `Anexo ${anexosPdf.find((a) => a.id === anexo)?.nome_arquivo ?? ""}` : "Documento";
   const alvos = [null, ...new Set([...versoes, ...pedidos].map((x) => x.anexo_id).filter(Boolean))] as (string | null)[];
@@ -120,7 +121,8 @@ export function AssinaturasDocumento({ slug, documentoId, usuarioId, versoes, pe
             </div>
             <fieldset>
               <legend className="font-semibold">Signatários</legend>
-              <p className="text-sm text-texto-suave">Mesma ordem = assinam em qualquer sequência; ordens diferentes = cada um só assina depois dos anteriores.</p>
+              <p className="text-sm text-texto-suave">Mesma ordem = assinam em qualquer sequência; ordens diferentes = cada um só assina depois dos anteriores.
+                Usuários externos assinam pela Central de Atendimento, com 2FA ou certificado ICP-Brasil, e recebem só o PDF a assinar.</p>
               <div className="mt-2 space-y-3">
                 {Array.from({ length: LINHAS }, (_, i) => (
                   <div key={i} className="grid gap-3 rounded border border-borda p-3 sm:grid-cols-[2fr_1.5fr_6rem_1.5fr]">
