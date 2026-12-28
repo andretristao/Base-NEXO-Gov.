@@ -1325,3 +1325,14 @@ select 'outro externo não vê o pedido (esperado 0 0): ' || (select count(*) fr
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
 select 'histórico marca o externo (esperado 1): ' || count(*) from public.tramitacoes where documento_id = current_setting('teste.doc_ext')::uuid and tipo = 'assinatura' and despacho like '%signatário externo%';
 reset role;
+
+-- ===========================================================================
+\echo '--- Proteção dos arquivos assinados (146)'
+insert into storage.objects (bucket_id, name) values
+  ('protocolo', :'P' || '/' || current_setting('teste.doc_ext') || '/assinados/base-v1.pdf');
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+delete from storage.objects where name like '%' || current_setting('teste.doc_ext') || '/%';
+reset role;
+-- antes desta proteção, o editor apagava o PDF assinado enquanto o documento tramitava
+select 'editor não apaga o PDF assinado (esperado assinados/base-v1.pdf): ' || string_agg(substr(name, length(name) - 20), ',')
+  from storage.objects where name like '%' || current_setting('teste.doc_ext') || '/%';
