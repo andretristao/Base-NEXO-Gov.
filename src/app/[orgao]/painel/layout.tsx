@@ -2,6 +2,7 @@ import Link from "next/link";
 import { BarraAcessibilidade } from "@/components/BarraAcessibilidade";
 import { Icone } from "@/components/Icone";
 import { exigirAcessoOrgao, podeAdministrar } from "@/lib/dal";
+import { createClient } from "@/lib/supabase/server";
 import { rotuloPapel } from "@/lib/tipos";
 import { BuscaPainel } from "./BuscaPainel";
 import { MenuPainel, type GrupoMenu, type ItemMenu } from "./MenuPainel";
@@ -11,17 +12,23 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
   const { usuario, papel, orgao } = await exigirAcessoOrgao(slug);
   const base = `/${slug}/painel`;
   const camara = orgao.tipo === "camara";
+  // Contadores de pendências no menu (req. 038): não lidos, assinaturas, prazos vencidos e chamados.
+  const supabase = await createClient();
+  const { data: cont } = await supabase.rpc("contadores_painel", { p_orgao: orgao.id });
+  const c = (cont ?? {}) as Partial<Record<"nao_lidos" | "pendencias" | "assinaturas" | "prazos_vencidos" | "chamados", number>>;
+  const verIndicadores = papel === "superadmin" || podeAdministrar(papel) || papel === "gestor" || papel === "auditor";
 
   const grupos: GrupoMenu[] = [
     {
       itens: [
-        { href: `${base}/caixa`, rotulo: "Caixa de entrada", icone: "protocolo" },
-        { href: `${base}/assinaturas`, rotulo: "Minhas assinaturas", icone: "documento" },
-        { href: base, rotulo: "Resumo", icone: "inicio" },
+        { href: `${base}/caixa`, rotulo: "Caixa de entrada", icone: "protocolo", contador: c.nao_lidos, contadorRotulo: "não lidos" },
+        { href: `${base}/assinaturas`, rotulo: "Minhas assinaturas", icone: "documento", contador: c.assinaturas, contadorRotulo: "pendentes de assinatura" },
+        { href: base, rotulo: "Resumo", icone: "inicio", contador: c.pendencias, contadorRotulo: "pendências" },
         { href: `${base}/documentos`, rotulo: "Documentos", icone: "documento" },
         { href: `${base}/documentos/quadro`, rotulo: "Quadro de tramitação", icone: "quadro" },
         { href: `${base}/busca`, rotulo: "Busca avançada", icone: "busca" },
-        { href: `${base}/prazos`, rotulo: "Prazos e calendário", icone: "relogio" },
+        { href: `${base}/prazos`, rotulo: "Prazos e calendário", icone: "relogio", contador: c.prazos_vencidos, contadorRotulo: "prazos vencidos" },
+        ...(verIndicadores ? [{ href: `${base}/indicadores`, rotulo: "Indicadores e relatórios", icone: "quadro" } as const] : []),
         ...(papel !== "consulta" && papel !== "auditor"
           ? [{ href: `${base}/rascunhos`, rotulo: "Rascunhos", icone: "documento" } as const]
           : []),
@@ -61,7 +68,7 @@ export default async function LayoutPainel({ children, params }: LayoutProps<"/[
     {
       titulo: "Conta",
       itens: [
-        { href: `${base}/suporte`, rotulo: "Suporte técnico", icone: "ouvidoria" },
+        { href: `${base}/suporte`, rotulo: "Suporte técnico", icone: "ouvidoria", contador: c.chamados, contadorRotulo: "chamados com novidade" },
         { href: "/conta/preferencias", rotulo: "Preferências", icone: "usuarios" },
         { href: "/conta/seguranca", rotulo: "Segurança e 2FA", icone: "cadeado" },
         { href: "/painel", rotulo: "Trocar de órgão", icone: "movimento" },

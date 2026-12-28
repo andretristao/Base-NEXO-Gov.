@@ -5,6 +5,7 @@ import { exigirAcessoOrgao, podeAdministrar } from "@/lib/dal";
 import { diasAtras, formatarDataExtenso, formatarHora, nomeSessao, partesDataHora, tempoDecorrido } from "@/lib/protocolo";
 import { carregarConfiguracao } from "@/lib/protocolo-dados";
 import { createClient } from "@/lib/supabase/server";
+import { PERIODOS_PRAZO, PainelPendencias } from "./PainelPendencias";
 
 export const metadata: Metadata = { title: "Resumo" };
 
@@ -46,8 +47,10 @@ function Indicador({ rotulo, valor, href, icone, alerta }: {
   );
 }
 
-export default async function ResumoPainel({ params }: PageProps<"/[orgao]/painel">) {
+export default async function ResumoPainel({ params, searchParams }: PageProps<"/[orgao]/painel">) {
   const { orgao: slug } = await params;
+  const diasPedidos = Number((await searchParams).dias);
+  const dias = (PERIODOS_PRAZO as readonly number[]).includes(diasPedidos) ? diasPedidos : 7;
   const { orgao, papel, usuario } = await exigirAcessoOrgao(slug);
   const base = `/${slug}/painel`;
   const camara = orgao.tipo === "camara";
@@ -128,7 +131,10 @@ export default async function ResumoPainel({ params }: PageProps<"/[orgao]/paine
         </ul>
       </div>
 
-      <h2 className="sr-only">Indicadores</h2>
+      <PainelPendencias slug={slug} orgaoId={orgao.id} usuarioId={usuario.id} dias={dias}
+        podeEditar={["administrador", "gestor", "editor", "superadmin"].includes(papel)} />
+
+      <h2 className="mt-8 text-xl font-semibold">Visão geral do órgão</h2>
       <ul className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Indicador rotulo="Em tramitação" valor={tramitando.count ?? 0} icone="movimento"
           href={`${base}/documentos/quadro`} />
