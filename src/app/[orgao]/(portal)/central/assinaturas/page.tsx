@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { configuracaoPsc } from "@/lib/assinatura/psc";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Campo, Formulario } from "@/components/Formulario";
@@ -89,11 +90,11 @@ export default async function AssinaturasCentral({ params }: PageProps<"/[orgao]
               ))}
             </ul>
             {!sem2fa && !precisaVerificar && (
-              <PainelAssinaturas slug={slug} externo
+              <PainelAssinaturas slug={slug} externo nuvem={configuracaoPsc().ativo}
                 itens={pendentes.filter((p) => p.versao_id).map((p) => ({ id: p.id, rotulo: rotulo(p), modalidade: p.modalidade, naVez: p.na_vez }))} />
             )}
           </>
-        ) : <p className="mt-2 text-texto-suave">Nenhum documento aguardando a sua assinatura.</p>}
+        ) : <PainelAssinaturas slug={slug} externo itens={[]} />}
       </section>
 
       {historico.length > 0 && (

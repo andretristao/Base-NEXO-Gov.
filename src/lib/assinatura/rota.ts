@@ -1,5 +1,7 @@
 import "server-only";
 import { assinarAvancada, concluirQualificada, prepararQualificada, type Ator } from "@/lib/assinatura/fluxo";
+import { cookies } from "next/headers";
+import { COOKIE_PSC, LIMITE_LOTE_PSC, codificarPedido, iniciarAutorizacao } from "@/lib/assinatura/psc";
 import { congelarBase } from "@/lib/assinatura/servidor";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,7 +11,8 @@ type Pedido =
   | { acao: "avancada"; solicitacoes: string[]; codigo: string }
   | { acao: "preparar"; solicitacao: string; cadeia: string[] }
   | { acao: "concluir"; preparo: string; assinatura: string }
-  | { acao: "congelar"; documento: string; anexo: string | null };
+  | { acao: "congelar"; documento: string; anexo: string | null }
+  | { acao: "nuvem"; solicitacoes: string[] };
 
 const texto = (v: unknown) => (typeof v === "string" ? v : "");
 const lista = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -43,6 +46,25 @@ export async function tratarPedidoAssinatura(request: Request, autorizar: () => 
         const supabase = await createClient();
         await congelarBase(supabase, ator.orgao, texto(corpo.documento), texto(corpo.anexo) || null, origem);
         return Response.json({ ok: "PDF preparado." });
+      } catch (e) {
+        return Response.json({ erro: (e as Error).message });
+      }
+    }
+    case "nuvem": {
+      // Certificado em nuvem (PSC): guarda o pedido num cookie só do servidor e devolve o
+      // endereço de autorização; a assinatura termina em /assinatura/retorno.
+      const solicitacoes = lista(corpo.solicitacoes);
+      if (!solicitacoes.length) return Response.json({ erro: "Escolha ao menos um documento." });
+      if (solicitacoes.length > LIMITE_LOTE_PSC) return Response.json({ erro: `Escolha no máximo ${LIMITE_LOTE_PSC} documentos por vez no certificado em nuvem.` });
+      try {
+        const supabase = await createClient();
+        const { data: ident } = await supabase.rpc("identificacao_signatario", { p_orgao: ator.orgao.id, p_externo: ator.externo });
+        const cpf = (ident as { cpf: string | null }[] | null)?.[0]?.cpf ?? null;
+        const { url, pedido } = await iniciarAutorizacao({ origem, slug: ator.slug, externo: ator.externo, solicitacoes, cpf });
+        (await cookies()).set(COOKIE_PSC, codificarPedido(pedido), {
+          httpOnly: true, secure: new URL(origem).protocol === "https:", sameSite: "lax", path: "/assinatura", maxAge: 900,
+        });
+        return Response.json({ url });
       } catch (e) {
         return Response.json({ erro: (e as Error).message });
       }

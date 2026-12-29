@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { configuracaoPsc } from "@/lib/assinatura/psc";
 import Link from "next/link";
 import { Campo, Formulario } from "@/components/Formulario";
 import { exigirAcessoOrgao } from "@/lib/dal";
@@ -52,7 +53,7 @@ export default async function MinhasAssinaturas({ params, searchParams }: PagePr
 
       {filtro === "pendente" ? (
         <>
-            <PainelAssinaturas slug={slug} itens={linhas.map((l) => ({ id: l.id, rotulo: rotulo(l), modalidade: l.modalidade, naVez: naVez(l) }))} />
+            <PainelAssinaturas slug={slug} nuvem={configuracaoPsc().ativo} itens={linhas.map((l) => ({ id: l.id, rotulo: rotulo(l), modalidade: l.modalidade, naVez: naVez(l) }))} />
             {linhas.length > 0 && <section aria-labelledby="titulo-pendentes" className="mt-8">
               <h2 id="titulo-pendentes" className="text-xl font-semibold">Conferir antes de assinar</h2>
               <table className="mt-2 w-full border-collapse text-left text-sm">

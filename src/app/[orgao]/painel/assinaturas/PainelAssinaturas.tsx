@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ResultadoLote } from "@/lib/assinatura/fluxo";
 
 export type ItemFila = { id: string; rotulo: string; modalidade: "qualquer" | "avancada" | "qualificada"; naVez: boolean };
@@ -44,7 +44,8 @@ async function chamar<T extends { erro?: string }>(endereco: string, corpo: obje
 }
 
 // externo: signatário da Central de Atendimento (req. 139), que assina pela rota da Central.
-export function PainelAssinaturas({ slug, itens, externo = false }: { slug: string; itens: ItemFila[]; externo?: boolean }) {
+// nuvem: certificado em nuvem (PSC, ex.: SafeID) configurado nesta instalação (req. 138).
+export function PainelAssinaturas({ slug, itens, externo = false, nuvem = false }: { slug: string; itens: ItemFila[]; externo?: boolean; nuvem?: boolean }) {
   const endereco = externo ? `/${slug}/central/assinaturas/assinar` : `/${slug}/painel/assinaturas/assinar`;
   const router = useRouter();
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set(itens.filter((i) => i.naVez).map((i) => i.id)));
@@ -59,6 +60,20 @@ export function PainelAssinaturas({ slug, itens, externo = false }: { slug: stri
   const setResultados = (lista: ResultadoLote[]) =>
     setResultadosBrutos(lista.map((r) => ({ ...r, rotulo: rotulo.get(r.solicitacao) })));
   const escolhidos = itens.filter((i) => selecionados.has(i.id) && i.naVez);
+
+  // resultado da assinatura em nuvem, que volta do provedor por redirecionamento
+  useEffect(() => {
+    const bruto = document.cookie.split("; ").find((c) => c.startsWith("psc_resultado="));
+    if (!bruto) return;
+    document.cookie = `psc_resultado=; path=/${slug}; max-age=0`;
+    try {
+      const lista = JSON.parse(decodeURIComponent(bruto.slice("psc_resultado=".length))) as ResultadoLote[];
+      const nomes = JSON.parse(sessionStorage.getItem("psc_rotulos") ?? "{}") as Record<string, string>;
+      sessionStorage.removeItem("psc_rotulos");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- leitura única do cookie de retorno
+      setResultadosBrutos(lista.map((r) => ({ ...r, rotulo: nomes[r.solicitacao] })));
+    } catch { /* cookie inválido: ignora */ }
+  }, [slug]);
 
   function alternar(id: string) {
     setSelecionados((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -122,7 +137,15 @@ export function PainelAssinaturas({ slug, itens, externo = false }: { slug: stri
     router.refresh();
   }
 
-  if (!itens.length && !resultados.length) return <p className="mt-4 text-texto-suave">Nenhuma assinatura pendente.</p>;
+  async function emNuvem() {
+    setOcupado(true); setAviso(""); setResultados([]);
+    const r = await chamar<{ erro?: string; url?: string }>(endereco, { acao: "nuvem", solicitacoes: escolhidos.map((i) => i.id) });
+    if (r.erro || !r.url) { setAviso(r.erro ?? "Não foi possível iniciar a assinatura em nuvem."); setOcupado(false); return; }
+    sessionStorage.setItem("psc_rotulos", JSON.stringify(Object.fromEntries(escolhidos.map((i) => [i.id, i.rotulo]))));
+    window.location.assign(r.url);
+  }
+
+  if (!itens.length && !resultados.length) return <p className="mt-4 text-texto-suave">Nenhum documento aguardando a sua assinatura.</p>;
   const algumaQualificada = escolhidos.some((i) => i.modalidade === "qualificada");
   const algumaAvancada = escolhidos.some((i) => i.modalidade === "avancada");
 
@@ -182,6 +205,21 @@ export function PainelAssinaturas({ slug, itens, externo = false }: { slug: stri
           </div>
           {algumaAvancada && <p className="mt-2 text-sm">Há documento selecionado que pede só assinatura avançada.</p>}
         </section>
+
+        {nuvem && (
+          <section aria-labelledby="titulo-nuvem" className="rounded border border-borda p-4 lg:col-span-2">
+            <h2 id="titulo-nuvem" className="text-lg font-semibold">Assinatura qualificada com certificado em nuvem (SafeID)</h2>
+            <p className="mt-1 text-sm text-texto-suave">
+              Certificado ICP-Brasil guardado no prestador de serviço de confiança (PSC), com a chave em HSM. Você autoriza no aplicativo do
+              certificado uma vez para todos os documentos escolhidos; a plataforma envia só o resumo (hash) de cada PDF e recebe a assinatura PAdES.
+            </p>
+            <div className="mt-3">
+              <button type="button" className="botao-primario" disabled={ocupado || !escolhidos.length || algumaAvancada} onClick={emNuvem}>
+                Assinar {escolhidos.length > 1 ? `${escolhidos.length} documentos` : "documento"} com certificado em nuvem
+              </button>
+            </div>
+          </section>
+        )}
       </div>
       </>}
 
