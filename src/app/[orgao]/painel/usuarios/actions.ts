@@ -27,7 +27,12 @@ export async function adicionarUsuario(_: EstadoFormulario, dados: FormData): Pr
 
   // Conta ainda não existe: convida por e-mail e vincula em seguida.
   if (error?.code === "P0002") {
-    const admin = createAdminClient();
+    let admin;
+    try {
+      admin = createAdminClient();
+    } catch {
+      return { erro: "Este e-mail ainda não tem conta. O convite automático não está disponível porque falta configurar a chave secreta do Supabase (SUPABASE_SECRET_KEY) no servidor. Peça à pessoa para criar a conta pela página Entrar e depois vincule o e-mail aqui." };
+    }
     const site = process.env.NEXT_PUBLIC_SITE_URL ?? "";
     const convite = await admin.auth.admin.inviteUserByEmail(email, {
       data: { nome },
