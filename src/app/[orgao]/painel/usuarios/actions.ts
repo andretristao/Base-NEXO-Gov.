@@ -7,6 +7,7 @@ import { mensagemErro } from "@/lib/erros";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { Papel } from "@/lib/tipos";
+import { origemAtual } from "@/lib/verificacao";
 
 const PAPEIS: Papel[] = ["administrador", "gestor", "editor", "consulta", "auditor"];
 
@@ -33,10 +34,9 @@ export async function adicionarUsuario(_: EstadoFormulario, dados: FormData): Pr
     } catch {
       return { erro: "Este e-mail ainda não tem conta. O convite automático não está disponível porque falta configurar a chave secreta do Supabase (SUPABASE_SECRET_KEY) no servidor. Peça à pessoa para criar a conta pela página Entrar e depois vincule o e-mail aqui." };
     }
-    const site = process.env.NEXT_PUBLIC_SITE_URL ?? "";
     const convite = await admin.auth.admin.inviteUserByEmail(email, {
       data: { nome },
-      redirectTo: site ? `${site}/conta/seguranca` : undefined,
+      redirectTo: `${await origemAtual()}/auth/confirmar?senha=1&proximo=${encodeURIComponent(`/${slug}/painel`)}`,
     });
     if (convite.error) return { erro: `Não foi possível convidar: ${convite.error.message}` };
     ({ error } = await supabase.rpc("adicionar_membro", { p_orgao: orgao.id, p_email: email, p_papel: papel }));

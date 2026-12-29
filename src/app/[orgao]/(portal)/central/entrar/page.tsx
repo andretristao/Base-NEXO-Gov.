@@ -38,6 +38,7 @@ export default async function EntrarCentral({ params, searchParams }: PageProps<
             <Campo id="senha" rotulo="Senha" type="password" autoComplete="current-password" required />
             <Antirrobo chave={turnstileSiteKey} />
           </Formulario>
+          <p className="mt-3 text-sm"><Link href={`/entrar/recuperar?proximo=${encodeURIComponent(`/${slug}/central`)}`}>Esqueci minha senha</Link></p>
         </section>
 
         <section aria-labelledby="t-criar" className="rounded border border-borda p-5">
