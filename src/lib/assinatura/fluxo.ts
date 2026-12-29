@@ -3,7 +3,7 @@ import "server-only";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { conferirCadeia, lerTitular } from "@/lib/assinatura/certificado";
-import { atributosAssinados, montarCms } from "@/lib/assinatura/cms";
+import { atributosAssinados, montarCms, sha256 } from "@/lib/assinatura/cms";
 import { embutirCms, prepararPdf } from "@/lib/assinatura/pades";
 import { deBase64, garantirBase, gravarVersao, paraBase64, versaoAtual, type Solicitacao } from "@/lib/assinatura/servidor";
 import { verificarPdf } from "@/lib/assinatura/verificar";
@@ -143,4 +143,41 @@ export async function concluirQualificada(ator: Ator, preparoId: string, assinat
   } catch (e) {
     return { erro: (e as Error).message };
   }
+}
+
+// Assinatura qualificada com certificado em nuvem (req. 138, 148, 149): com o token do PSC já
+// autorizado pelo titular, prepara cada PDF, manda todos os hashes numa chamada só e embute as
+// assinaturas devolvidas. Cada documento é conferido antes de gravar, como no A1.
+export async function assinarComPsc(
+  ator: Ator, solicitacoes: string[], psc: { cadeia: string[]; cpf: string | null; rotulos?: Map<string, string> },
+  assinar: (itens: { id: string; rotulo: string; hash: string }[]) => Promise<Map<string, string>>,
+): Promise<ResultadoLote[]> {
+  const resultados: ResultadoLote[] = [];
+  const preparos: { solicitacao: string; preparo: string; hash: string }[] = [];
+  const cert = deBase64(psc.cadeia[0]);
+  if (psc.cpf) {
+    const titular = lerTitular(cert);
+    if (titular.cpf && titular.cpf !== psc.cpf.replace(/\D/g, "")) {
+      return solicitacoes.map((id) => ({ solicitacao: id, ok: false, mensagem: "O certificado devolvido pelo provedor não é do CPF que autorizou." }));
+    }
+  }
+  for (const id of solicitacoes) {
+    const prep = await prepararQualificada(ator, id, psc.cadeia);
+    if (prep.erro || !prep.preparo || !prep.atributos) { resultados.push({ solicitacao: id, ok: false, mensagem: prep.erro ?? "Falha ao preparar." }); continue; }
+    preparos.push({ solicitacao: id, preparo: prep.preparo, hash: paraBase64(await sha256(deBase64(prep.atributos))) });
+  }
+  if (!preparos.length) return resultados;
+  let assinaturas: Map<string, string>;
+  try {
+    assinaturas = await assinar(preparos.map((p) => ({ id: p.solicitacao, rotulo: psc.rotulos?.get(p.solicitacao) ?? "Documento", hash: p.hash })));
+  } catch (e) {
+    return [...resultados, ...preparos.map((p) => ({ solicitacao: p.solicitacao, ok: false, mensagem: (e as Error).message }))];
+  }
+  for (const p of preparos) {
+    const raw = assinaturas.get(p.solicitacao);
+    if (!raw) { resultados.push({ solicitacao: p.solicitacao, ok: false, mensagem: "O provedor não devolveu a assinatura deste documento." }); continue; }
+    const fim = await concluirQualificada(ator, p.preparo, raw);
+    resultados.push({ solicitacao: p.solicitacao, ok: !fim.erro, mensagem: fim.erro ?? "Assinado com certificado ICP-Brasil em nuvem." });
+  }
+  return resultados;
 }

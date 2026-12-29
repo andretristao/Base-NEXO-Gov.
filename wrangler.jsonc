@@ -27,7 +27,10 @@
 		"SUPORTE_TELEFONE": "",
 		"SUPORTE_HORARIO": "Dias úteis, das 8h às 18h (horário de Mato Grosso do Sul)",
 		// Capacidade de armazenamento do plano do Supabase em GB, comparada com o uso no painel de indicadores (req. 178)
-		"ARMAZENAMENTO_CAPACIDADE_GB": "1"
+		"ARMAZENAMENTO_CAPACIDADE_GB": "1",
+		// Certificado em nuvem SafeID (req. 138): client_id da aplicação cadastrada no painel da Safeweb.
+		// O SAFEID_CLIENT_SECRET fica só como segredo do worker em Configurações > Variáveis e segredos.
+		"SAFEID_CLIENT_ID": ""
 	},
 	"observability": { "enabled": true }
 }
