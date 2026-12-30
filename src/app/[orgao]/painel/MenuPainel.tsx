@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { Icone, type NomeIcone } from "@/components/Icone";
 
 export type ItemMenu = { href: string; rotulo: string; icone: NomeIcone; contador?: number; contadorRotulo?: string };
@@ -16,14 +17,26 @@ export function MenuPainel({ grupos }: { grupos: GrupoMenu[] }) {
     .filter((i) => caminho === i.href || caminho.startsWith(`${i.href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
+  // No celular o menu fica recolhido atrás de um botão (req. 002); fecha ao escolher uma página.
+  const [aberto, setAberto] = useState(false);
+  const [caminhoAberto, setCaminhoAberto] = useState(caminho);
+  if (caminhoAberto !== caminho) { setCaminhoAberto(caminho); setAberto(false); }
+  const rotuloAtual = todos.find((i) => i.href === atual)?.rotulo;
+
   return (
-    <div className="flex overflow-x-auto md:block md:space-y-4 md:py-3">
+    <>
+    <button type="button" aria-expanded={aberto} aria-controls="menu-itens" onClick={() => setAberto((a) => !a)}
+      className="flex w-full items-center gap-3 px-4 py-3 text-left font-semibold md:hidden">
+      <Icone nome="menu" />
+      <span>Menu{rotuloAtual ? <span className="font-normal text-white/80"> · {rotuloAtual}</span> : null}</span>
+    </button>
+    <div id="menu-itens" className={`${aberto ? "block" : "hidden"} space-y-4 border-t border-white/20 pb-3 pt-2 md:block md:border-t-0 md:py-3`}>
       {grupos.map((grupo, n) => (
         <div key={grupo.titulo ?? n}>
           {grupo.titulo && (
-            <p className="hidden px-4 pb-1 text-xs md:block font-semibold uppercase tracking-wide text-white/80">{grupo.titulo}</p>
+            <p className="px-4 pb-1 text-xs font-semibold uppercase tracking-wide text-white/80">{grupo.titulo}</p>
           )}
-          <ul className="flex md:block">
+          <ul>
             {grupo.itens.map((i) => {
               const ativo = i.href === atual;
               return (
@@ -31,7 +44,7 @@ export function MenuPainel({ grupos }: { grupos: GrupoMenu[] }) {
                   <Link
                     href={i.href}
                     aria-current={ativo ? "page" : undefined}
-                    className={`flex items-center gap-3 whitespace-nowrap border-b-4 px-4 py-3 no-underline md:border-b-0 md:border-l-4 md:py-2 hover:bg-white/10 hover:underline ${
+                    className={`flex items-center gap-3 border-l-4 px-4 py-3 no-underline md:py-2 hover:bg-white/10 hover:underline ${
                       ativo ? "faixa-orgao border-white bg-orgao font-semibold" : "border-transparent"
                     }`}
                   >
@@ -51,5 +64,6 @@ export function MenuPainel({ grupos }: { grupos: GrupoMenu[] }) {
         </div>
       ))}
     </div>
+    </>
   );
 }
