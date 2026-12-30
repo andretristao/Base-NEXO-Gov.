@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
   // fica desligado até os módulos públicos precisarem de cache fino.
   cacheComponents: false,
   poweredByHeader: false,
+  // Na AWS (Dockerfile) o servidor Node roda sozinho; no Cloudflare o OpenNext cuida disso.
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   experimental: {
     // Anexos do protocolo vão até 4 MB; a Vercel aceita corpo de até 4,5 MB.
     serverActions: { bodySizeLimit: "4.5mb" },

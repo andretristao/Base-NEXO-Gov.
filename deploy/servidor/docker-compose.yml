@@ -1,0 +1,264 @@
+# NEXO Gov em servidor próprio (Oracle Cloud São Paulo ou AWS São Paulo): aplicação Next.js + Supabase
+# instalado por nós, numa só máquina. Nada passa por Cloudflare, Supabase Cloud ou Resend.
+# Arquivos: disco da máquina (STORAGE_BACKEND=file) ou bucket S3 compatível (STORAGE_BACKEND=s3).
+# E-mail: relé SMTP (EMAIL_PROVEDOR=rele, ex.: Oracle Email Delivery) ou Amazon SES (EMAIL_PROVEDOR=ses).
+#
+#   Subir:        docker compose up -d --build
+#   Ver estado:   docker compose ps
+#   Logs:         docker compose logs -f app
+#
+# Os valores vêm do arquivo .env ao lado deste (gerado por gerar-env.sh; nunca vai para o Git).
+# Versões das imagens: as mesmas do docker-compose oficial do Supabase em 21/12/2026.
+
+name: nexo-gov
+
+x-pg-url: &pg_host
+  POSTGRES_HOST: db
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    volumes:
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ./db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      # A primeira subida cria o banco e demora mais.
+      start_period: 120s
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_EXP: ${JWT_EXPIRY:-3600}
+    # Memória pensada para uma máquina de 2 GB (t4g.small); suba shared_buffers numa maior.
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE:-768MB}
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=60
+      - -c
+      - log_min_messages=warning
+
+  auth:
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: https://${API_DOMINIO}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_DB_MAX_POOL_SIZE: 10
+      GOTRUE_DB_MAX_IDLE_POOL_SIZE: 10
+      GOTRUE_DB_CONN_MAX_IDLE_TIME: 1s
+      GOTRUE_SITE_URL: https://${APP_DOMINIO}
+      GOTRUE_URI_ALLOW_LIST: https://${APP_DOMINIO}/**
+      # Cadastro pela internet ligado: usuários externos criam conta na Central (F3a).
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: ${JWT_EXPIRY:-3600}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_ISSUER: https://${API_DOMINIO}/auth/v1
+      GOTRUE_PASSWORD_MIN_LENGTH: 10
+      # 2FA por aplicativo (TOTP), exigido para escrever no painel.
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_MFA_MAX_ENROLLED_FACTORS: 10
+      # E-mails de autenticação pelo SMTP do provedor (Oracle Email Delivery ou Amazon SES).
+      GOTRUE_SMTP_HOST: ${SMTP_HOST}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
+      GOTRUE_SMTP_USER: ${SMTP_USUARIO}
+      GOTRUE_SMTP_PASS: ${SMTP_SENHA}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${EMAIL_ENDERECO}
+      GOTRUE_SMTP_SENDER_NAME: ${EMAIL_NOME}
+      GOTRUE_SMTP_MAX_FREQUENCY: 30s
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: 60
+      # Modelos em português, servidos pelo Caddy só dentro da rede interna.
+      GOTRUE_MAILER_TEMPLATES_INVITE: http://caddy:8081/convite.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://caddy:8081/recuperacao.html
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://caddy:8081/confirmacao.html
+      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://caddy:8081/troca-email.html
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://caddy:8081/link-acesso.html
+      GOTRUE_MAILER_SUBJECTS_INVITE: Convite para acessar o sistema
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Criar nova senha
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: Confirme seu e-mail
+      GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE: Confirme a troca de e-mail
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: Seu link de acesso
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: 10
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_APP_SETTINGS_JWT_SECRET: ${JWT_SECRET}
+      PGRST_APP_SETTINGS_JWT_EXP: ${JWT_EXPIRY:-3600}
+      PGRST_ADMIN_SERVER_PORT: 3001
+    command: ["postgrest"]
+
+  storage:
+    image: supabase/storage-api:v1.112.8
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      rest:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      STORAGE_PUBLIC_URL: https://${API_DOMINIO}
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+      FILE_SIZE_LIMIT: 52428800
+      UPLOAD_SIGNED_URL_EXPIRATION_TIME: 7200
+      # file = disco da máquina (Oracle: volume de 200 GB grátis, com backup de volume).
+      # s3 = bucket S3 (AWS: credenciais do papel IAM da máquina; outro provedor: S3_ENDPOINT + chaves).
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
+      GLOBAL_S3_BUCKET: ${S3_BUCKET:-arquivos}
+      GLOBAL_S3_ENDPOINT: ${S3_ENDPOINT:-}
+      GLOBAL_S3_FORCE_PATH_STYLE: ${S3_PATH_STYLE:-false}
+      AWS_ACCESS_KEY_ID: ${S3_CHAVE_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${S3_CHAVE_SEGREDO:-}
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: nexo-gov
+      REGION: ${REGIAO:-sa-east-1}
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - storage-local:/var/lib/storage
+
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: https://${API_DOMINIO}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${ANON_KEY}
+    image: nexo-gov-app:latest
+    restart: unless-stopped
+    depends_on:
+      auth:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+    environment:
+      NODE_OPTIONS: --max-old-space-size=${APP_MEMORIA_MB:-512}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      EMAIL_PROVEDOR: ${EMAIL_PROVEDOR:-rele}
+      EMAIL_REMETENTE: ${EMAIL_NOME} <${EMAIL_ENDERECO}>
+      EMAIL_RELE_URL: http://correio:3001
+      EMAIL_RELE_SEGREDO: ${RELE_SEGREDO}
+      AWS_REGIAO: ${REGIAO:-sa-east-1}
+      SES_CONFIGURACAO: ${SES_CONFIGURACAO:-}
+      TAREFAS_SEGREDO: ${TAREFAS_SEGREDO}
+      SUPORTE_EMAIL: ${SUPORTE_EMAIL:-}
+      SUPORTE_WHATSAPP: ${SUPORTE_WHATSAPP:-}
+      SUPORTE_TELEFONE: ${SUPORTE_TELEFONE:-}
+      SUPORTE_HORARIO: ${SUPORTE_HORARIO:-Dias úteis, das 8h às 18h (horário de Mato Grosso do Sul)}
+      ARMAZENAMENTO_CAPACIDADE_GB: ${ARMAZENAMENTO_CAPACIDADE_GB:-30}
+      SAFEID_CLIENT_ID: ${SAFEID_CLIENT_ID:-}
+      SAFEID_CLIENT_SECRET: ${SAFEID_CLIENT_SECRET:-}
+
+  # Relé de e-mail: o sistema manda o JSON pela rede interna e ele entrega pelo SMTP.
+  correio:
+    build: ./correio
+    image: nexo-gov-correio:latest
+    restart: unless-stopped
+    environment:
+      RELE_SEGREDO: ${RELE_SEGREDO}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USUARIO: ${SMTP_USUARIO}
+      SMTP_SENHA: ${SMTP_SENHA}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMINIO: ${APP_DOMINIO}
+      API_DOMINIO: ${API_DOMINIO}
+      ACME_EMAIL: ${EMAIL_ENDERECO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./modelos-email:/srv/modelos:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  # Envia os e-mails agendados (lembretes de prazo) a cada 5 minutos.
+  tarefas:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    environment:
+      TAREFAS_SEGREDO: ${TAREFAS_SEGREDO}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          sleep 300
+          wget -q -O - --header "Authorization: Bearer $$TAREFAS_SEGREDO" --post-data "" http://app:3000/api/tarefas/emails || true
+          echo
+        done
+
+volumes:
+  db-data:
+  db-config:
+  storage-local:
+  caddy-data:
+  caddy-config:
