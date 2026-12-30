@@ -1,0 +1,42 @@
+# Tenta criar a máquina grátis do PREVINA na Oracle (São Paulo) a cada 15 min,
+# até conseguir. Depois de criada, este workflow se desliga sozinho.
+# Segredos (Settings > Secrets and variables > Actions): OCI_USUARIO,
+# OCI_TENANCY, OCI_DIGITAL, OCI_CHAVE, OCI_SSH_PUB.
+name: Criar servidor Oracle
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: criar-servidor-oracle
+  cancel-in-progress: false
+
+jobs:
+  criar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet "oci==2.195.1"
+      - id: criar
+        env:
+          OCI_USUARIO: ${{ secrets.OCI_USUARIO }}
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+          OCI_DIGITAL: ${{ secrets.OCI_DIGITAL }}
+          OCI_CHAVE: ${{ secrets.OCI_CHAVE }}
+          OCI_SSH_PUB: ${{ secrets.OCI_SSH_PUB }}
+          TEMPO_MAX: "780"
+        run: python deploy/servidor/criar-oracle.py
+      - if: steps.criar.outputs.pronto == 'sim'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable criar-servidor-oracle.yml --repo "$GITHUB_REPOSITORY"
