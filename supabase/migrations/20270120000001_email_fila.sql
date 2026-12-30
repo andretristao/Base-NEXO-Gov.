@@ -1,4 +1,4 @@
--- Fila de e-mails agendados para provedores que não agendam sozinhos (Amazon SES, na AWS).
+-- Fila de e-mails agendados para provedores que não agendam sozinhos (relé SMTP ou Amazon SES, no servidor próprio).
 -- Só o servidor (service_role) lê e grava; usuários comuns não enxergam a tabela.
 -- No Cloudflare com Resend a fila fica vazia: o Resend guarda os agendados.
 create table public.email_fila (

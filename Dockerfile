@@ -1,4 +1,4 @@
-# Imagem da aplicação para rodar fora do Cloudflare (ex.: EC2 na AWS, deploy/aws).
+# Imagem da aplicação para rodar fora do Cloudflare (servidor próprio na Oracle Cloud ou na AWS, deploy/servidor).
 # As variáveis NEXT_PUBLIC_* entram no build; o resto vem do ambiente na hora de rodar.
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app

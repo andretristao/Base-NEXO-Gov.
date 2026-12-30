@@ -1,5 +1,7 @@
-# NEXO Gov na AWS (sa-east-1): aplicação Next.js + Supabase instalado por nós, numa só máquina EC2.
-# Os arquivos vão para o S3 e o e-mail sai pelo Amazon SES; nada passa por Cloudflare, Supabase Cloud ou Resend.
+# NEXO Gov em servidor próprio (Oracle Cloud São Paulo ou AWS São Paulo): aplicação Next.js + Supabase
+# instalado por nós, numa só máquina. Nada passa por Cloudflare, Supabase Cloud ou Resend.
+# Arquivos: disco da máquina (STORAGE_BACKEND=file) ou bucket S3 compatível (STORAGE_BACKEND=s3).
+# E-mail: relé SMTP (EMAIL_PROVEDOR=rele, ex.: Oracle Email Delivery) ou Amazon SES (EMAIL_PROVEDOR=ses).
 #
 #   Subir:        docker compose up -d --build
 #   Ver estado:   docker compose ps
@@ -96,11 +98,11 @@ services:
       GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
       GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
       GOTRUE_MFA_MAX_ENROLLED_FACTORS: 10
-      # E-mails de autenticação pelo SMTP do Amazon SES (São Paulo).
-      GOTRUE_SMTP_HOST: email-smtp.${AWS_REGIAO:-sa-east-1}.amazonaws.com
-      GOTRUE_SMTP_PORT: 587
-      GOTRUE_SMTP_USER: ${SES_SMTP_USUARIO}
-      GOTRUE_SMTP_PASS: ${SES_SMTP_SENHA}
+      # E-mails de autenticação pelo SMTP do provedor (Oracle Email Delivery ou Amazon SES).
+      GOTRUE_SMTP_HOST: ${SMTP_HOST}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
+      GOTRUE_SMTP_USER: ${SMTP_USUARIO}
+      GOTRUE_SMTP_PASS: ${SMTP_SENHA}
       GOTRUE_SMTP_ADMIN_EMAIL: ${EMAIL_ENDERECO}
       GOTRUE_SMTP_SENDER_NAME: ${EMAIL_NOME}
       GOTRUE_SMTP_MAX_FREQUENCY: 30s
@@ -162,13 +164,17 @@ services:
       REQUEST_ALLOW_X_FORWARDED_PATH: "true"
       FILE_SIZE_LIMIT: 52428800
       UPLOAD_SIGNED_URL_EXPIRATION_TIME: 7200
-      # s3 = bucket do Amazon S3 em São Paulo (credenciais vêm do papel IAM da máquina).
-      # file = disco local (só para teste fora da AWS).
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
-      GLOBAL_S3_BUCKET: ${S3_BUCKET:-stub}
+      # file = disco da máquina (Oracle: volume de 200 GB grátis, com backup de volume).
+      # s3 = bucket S3 (AWS: credenciais do papel IAM da máquina; outro provedor: S3_ENDPOINT + chaves).
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-file}
+      GLOBAL_S3_BUCKET: ${S3_BUCKET:-arquivos}
+      GLOBAL_S3_ENDPOINT: ${S3_ENDPOINT:-}
+      GLOBAL_S3_FORCE_PATH_STYLE: ${S3_PATH_STYLE:-false}
+      AWS_ACCESS_KEY_ID: ${S3_CHAVE_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${S3_CHAVE_SEGREDO:-}
       FILE_STORAGE_BACKEND_PATH: /var/lib/storage
       TENANT_ID: nexo-gov
-      REGION: ${AWS_REGIAO:-sa-east-1}
+      REGION: ${REGIAO:-sa-east-1}
       ENABLE_IMAGE_TRANSFORMATION: "false"
     volumes:
       - storage-local:/var/lib/storage
@@ -190,9 +196,11 @@ services:
     environment:
       NODE_OPTIONS: --max-old-space-size=${APP_MEMORIA_MB:-512}
       SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
-      EMAIL_PROVEDOR: ses
+      EMAIL_PROVEDOR: ${EMAIL_PROVEDOR:-rele}
       EMAIL_REMETENTE: ${EMAIL_NOME} <${EMAIL_ENDERECO}>
-      AWS_REGIAO: ${AWS_REGIAO:-sa-east-1}
+      EMAIL_RELE_URL: http://correio:3001
+      EMAIL_RELE_SEGREDO: ${RELE_SEGREDO}
+      AWS_REGIAO: ${REGIAO:-sa-east-1}
       SES_CONFIGURACAO: ${SES_CONFIGURACAO:-}
       TAREFAS_SEGREDO: ${TAREFAS_SEGREDO}
       SUPORTE_EMAIL: ${SUPORTE_EMAIL:-}
@@ -202,6 +210,18 @@ services:
       ARMAZENAMENTO_CAPACIDADE_GB: ${ARMAZENAMENTO_CAPACIDADE_GB:-30}
       SAFEID_CLIENT_ID: ${SAFEID_CLIENT_ID:-}
       SAFEID_CLIENT_SECRET: ${SAFEID_CLIENT_SECRET:-}
+
+  # Relé de e-mail: o sistema manda o JSON pela rede interna e ele entrega pelo SMTP.
+  correio:
+    build: ./correio
+    image: nexo-gov-correio:latest
+    restart: unless-stopped
+    environment:
+      RELE_SEGREDO: ${RELE_SEGREDO}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USUARIO: ${SMTP_USUARIO}
+      SMTP_SENHA: ${SMTP_SENHA}
 
   caddy:
     image: caddy:2

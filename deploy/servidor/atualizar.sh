@@ -1,6 +1,6 @@
 #!/bin/sh
 # Traz a versão nova do GitHub, remonta o sistema e aplica as migrações novas.
-# Uso: cd /opt/nexo-gov/deploy/aws && sudo sh atualizar.sh
+# Uso: cd /opt/nexo-gov/deploy/servidor && sudo sh atualizar.sh
 set -e
 cd "$(dirname "$0")"
 git -C ../.. pull -q --ff-only

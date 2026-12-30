@@ -1,17 +1,20 @@
 import "server-only";
 import { fetchAws } from "@/lib/aws";
 
-// Envio de e-mail transacional. Dois provedores:
+// Envio de e-mail transacional. Três provedores:
 // - Resend (Cloudflare): chave RESEND_API_KEY; o próprio Resend guarda os agendados.
-// - Amazon SES (AWS, EMAIL_PROVEDOR=ses): credenciais do papel IAM da máquina. O SES não agenda,
-//   então os e-mails com data futura vão para a fila public.email_fila e saem pela rota
-//   /api/tarefas/emails, chamada a cada 5 minutos (deploy/aws/docker-compose.yml, serviço "tarefas").
+// - Relé SMTP (servidor próprio, EMAIL_PROVEDOR=rele): POST para EMAIL_RELE_URL (deploy/servidor/correio),
+//   que entrega pelo SMTP configurado (ex.: Oracle Email Delivery).
+// - Amazon SES (EMAIL_PROVEDOR=ses): API do SES com as credenciais do papel IAM da máquina.
+// Relé e SES não agendam: os e-mails com data futura vão para a fila public.email_fila e saem pela
+// rota /api/tarefas/emails, chamada a cada 5 minutos (deploy/servidor/docker-compose.yml, serviço "tarefas").
 // O remetente fica em EMAIL_REMETENTE; sem provedor configurado, o envio é recusado com aviso.
 export type ResultadoEmail = { ok: true; id: string } | { ok: false; erro: string };
 
-type Provedor = "resend" | "ses";
+type Provedor = "resend" | "ses" | "rele";
 function provedor(): Provedor | null {
-  if ((process.env.EMAIL_PROVEDOR ?? "").trim().toLowerCase() === "ses") return "ses";
+  const escolhido = (process.env.EMAIL_PROVEDOR ?? "").trim().toLowerCase();
+  if (escolhido === "ses" || escolhido === "rele") return escolhido;
   return (process.env.RESEND_API_KEY ?? "").trim() ? "resend" : null;
 }
 
@@ -33,11 +36,28 @@ export async function enviarEmail(mensagem: Mensagem): Promise<ResultadoEmail> {
   const qual = provedor();
   const remetente = (process.env.EMAIL_REMETENTE ?? "").trim();
   if (!qual || !remetente) return { ok: false, erro: "Envio de e-mail não configurado no servidor." };
-  if (qual === "ses") {
-    if (mensagem.agendadoPara && Date.parse(mensagem.agendadoPara) > Date.now() + 60000) return enfileirar(mensagem);
-    return enviarSes(remetente, mensagem);
+  if (qual === "resend") return enviarResend(remetente, mensagem);
+  if (mensagem.agendadoPara && Date.parse(mensagem.agendadoPara) > Date.now() + 60000) return enfileirar(mensagem);
+  return qual === "ses" ? enviarSes(remetente, mensagem) : enviarRele(remetente, mensagem);
+}
+
+// Relé SMTP interno (deploy/servidor/correio).
+async function enviarRele(remetente: string, mensagem: Mensagem): Promise<ResultadoEmail> {
+  try {
+    const resposta = await fetch(`${(process.env.EMAIL_RELE_URL ?? "").trim() || "http://correio:3001"}/enviar`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${(process.env.EMAIL_RELE_SEGREDO ?? "").trim()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        de: remetente, para: mensagem.para, assunto: mensagem.assunto, html: mensagem.html, texto: mensagem.texto,
+        responderPara: mensagem.responderPara ?? null,
+      }),
+    });
+    const corpo = (await resposta.json().catch(() => ({}))) as { id?: string; erro?: string };
+    if (!resposta.ok || !corpo.id) return { ok: false, erro: corpo.erro ?? `O provedor recusou o envio (HTTP ${resposta.status}).` };
+    return { ok: true, id: `smtp:${corpo.id}` };
+  } catch {
+    return { ok: false, erro: "Não foi possível falar com o provedor de e-mail." };
   }
-  return enviarResend(remetente, mensagem);
 }
 
 async function enviarResend(remetente: string, mensagem: Mensagem): Promise<ResultadoEmail> {
@@ -97,7 +117,7 @@ async function enviarSes(remetente: string, mensagem: Mensagem): Promise<Resulta
   }
 }
 
-// Fila própria para os agendados quando o provedor não agenda (SES). O id devolvido é "fila:<uuid>".
+// Fila própria para os agendados quando o provedor não agenda (relé SMTP ou SES). O id devolvido é "fila:<uuid>".
 async function enfileirar(mensagem: Mensagem): Promise<ResultadoEmail> {
   try {
     const { createAdminClient } = await import("@/lib/supabase/admin");
@@ -117,7 +137,8 @@ async function enfileirar(mensagem: Mensagem): Promise<ResultadoEmail> {
 // Envia os e-mails da fila cuja hora chegou. Chamada pela rota /api/tarefas/emails.
 export async function enviarFilaDeEmails(limite = 50): Promise<{ enviados: number; falhas: number }> {
   const remetente = (process.env.EMAIL_REMETENTE ?? "").trim();
-  if (provedor() !== "ses" || !remetente) return { enviados: 0, falhas: 0 };
+  const qual = provedor();
+  if (!qual || qual === "resend" || !remetente) return { enviados: 0, falhas: 0 };
   const { createAdminClient } = await import("@/lib/supabase/admin");
   const admin = createAdminClient();
   const { data } = await admin.from("email_fila").select("id, para, assunto, html, texto, responder_para, tentativas")
@@ -125,7 +146,8 @@ export async function enviarFilaDeEmails(limite = 50): Promise<{ enviados: numbe
     .lte("enviar_em", new Date().toISOString()).order("enviar_em").limit(limite);
   let enviados = 0, falhas = 0;
   for (const m of data ?? []) {
-    const r = await enviarSes(remetente, { para: m.para, assunto: m.assunto, html: m.html, texto: m.texto, responderPara: m.responder_para });
+    const enviar = qual === "ses" ? enviarSes : enviarRele;
+    const r = await enviar(remetente, { para: m.para, assunto: m.assunto, html: m.html, texto: m.texto, responderPara: m.responder_para });
     if (r.ok) {
       enviados++;
       await admin.from("email_fila").update({ enviado_em: new Date().toISOString(), mensagem_id: r.id, erro: null }).eq("id", m.id);
@@ -150,7 +172,7 @@ export async function cancelarEmailAgendado(id: string): Promise<boolean> {
       return false;
     }
   }
-  if (id.startsWith("ses:")) return false; // já saiu
+  if (id.startsWith("ses:") || id.startsWith("smtp:")) return false; // já saiu
   const chave = (process.env.RESEND_API_KEY ?? "").trim();
   if (!chave) return false;
   try {

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { enviarFilaDeEmails } from "@/lib/email";
 
 // Envia os e-mails agendados cuja hora chegou (lembretes de prazo com o Amazon SES).
-// Chamada a cada 5 minutos pelo serviço "tarefas" do deploy/aws, com o segredo TAREFAS_SEGREDO.
+// Chamada a cada 5 minutos pelo serviço "tarefas" do deploy/servidor, com o segredo TAREFAS_SEGREDO.
 export const dynamic = "force-dynamic";
 
 function autorizado(req: NextRequest) {

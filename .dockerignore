@@ -3,6 +3,6 @@ node_modules
 .open-next
 .wrangler
 .git
-deploy/aws/.env
-deploy/aws/backups
+deploy/servidor/.env
+deploy/servidor/backups
 *.log
