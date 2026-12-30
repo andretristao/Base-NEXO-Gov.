@@ -1336,3 +1336,16 @@ reset role;
 -- antes desta proteção, o editor apagava o PDF assinado enquanto o documento tramitava
 select 'editor não apaga o PDF assinado (esperado assinados/base-v1.pdf): ' || string_agg(substr(name, length(name) - 20), ',')
   from storage.objects where name like '%' || current_setting('teste.doc_ext') || '/%';
+
+-- ===========================================================================
+\echo '--- Fila de e-mails agendados (SES na AWS)'
+insert into public.email_fila (para, assunto, html, texto, enviar_em, idempotencia)
+  values ('a@exemplo.gov.br', 'Lembrete', '<p>x</p>', 'x', now() + interval '1 day', 'teste-fila');
+set role authenticated; set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}';
+\echo '(esperado erro: usuário comum não lê a fila de e-mails)'
+select count(*) from public.email_fila;
+reset role;
+set role anon;
+\echo '(esperado erro: visitante não lê a fila de e-mails)'
+select count(*) from public.email_fila;
+reset role;

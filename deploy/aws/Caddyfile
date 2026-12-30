@@ -1,0 +1,51 @@
+# TLS automático (Let's Encrypt) para os dois endereços públicos.
+{
+	email {$ACME_EMAIL}
+}
+
+(seguranca) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
+
+# Sistema (Next.js)
+{$APP_DOMINIO} {
+	import seguranca
+	encode zstd gzip
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy app:3000
+}
+
+# API do Supabase instalado por nós (o papel do Kong/Envoy no pacote oficial)
+{$API_DOMINIO} {
+	import seguranca
+	request_body {
+		max_size 60MB
+	}
+	handle_path /auth/v1/* {
+		reverse_proxy auth:9999
+	}
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+	handle_path /storage/v1/* {
+		reverse_proxy storage:5000 {
+			header_up X-Forwarded-Prefix /storage/v1
+		}
+	}
+	handle {
+		respond "Não encontrado" 404
+	}
+}
+
+# Modelos de e-mail do login, lidos só pelo serviço de autenticação dentro da rede interna
+# (a porta 8081 não é publicada na máquina).
+:8081 {
+	root * /srv/modelos
+	file_server
+}

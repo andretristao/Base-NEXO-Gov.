@@ -782,7 +782,7 @@ export async function enviarOficioExterno(_: EstadoFormulario, dados: FormData):
   }
   if (nome.length < 2) return { erro: "Informe o nome do destinatário." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { erro: "Informe um e-mail válido para o destinatário." };
-  if (!emailConfigurado()) return { erro: "O envio de e-mail ainda não foi configurado no servidor (RESEND_API_KEY)." };
+  if (!emailConfigurado()) return { erro: "O envio de e-mail ainda não foi configurado no servidor." };
 
   const { data: criado, error } = await supabase.rpc("criar_envio_oficio", { p_documento: id, p_nome: nome, p_email: email, p_contato: contato });
   if (error) return { erro: mensagemErro(error) };

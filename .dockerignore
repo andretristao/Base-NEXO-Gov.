@@ -1,0 +1,8 @@
+node_modules
+.next
+.open-next
+.wrangler
+.git
+deploy/aws/.env
+deploy/aws/backups
+*.log
