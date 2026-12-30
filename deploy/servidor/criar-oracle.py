@@ -4,6 +4,7 @@ Cloud, em São Paulo, até conseguir ou acabar o tempo (TEMPO_MAX, em segundos).
 Roda no GitHub Actions (.github/workflows/criar-servidor-oracle.yml). Lê a
 chave de API dos segredos OCI_USUARIO, OCI_TENANCY, OCI_DIGITAL, OCI_CHAVE e a
 chave SSH pública de OCI_SSH_PUB. Não imprime nenhum desses valores.
+O quadro "Configuration file preview" inteiro pode ir num só desses segredos.
 
 Saída (GITHUB_OUTPUT): pronto=sim quando a máquina existe ou foi criada.
 """
@@ -43,7 +44,24 @@ def ip_publico(computacao, rede, tenancy, instancia_id):
     return None
 
 
+def aceitar_quadro():
+    """Aceita o quadro "Configuration file preview" inteiro colado em qualquer
+    um dos segredos OCI_USUARIO, OCI_TENANCY ou OCI_DIGITAL."""
+    campos = {}
+    for nome in ("OCI_USUARIO", "OCI_TENANCY", "OCI_DIGITAL"):
+        for linha in os.environ.get(nome, "").splitlines():
+            chave, _, valor = linha.partition("=")
+            valor = valor.split("#")[0].strip()
+            if valor:
+                campos[chave.strip().lower()] = valor
+    for nome, campo in (("OCI_USUARIO", "user"), ("OCI_TENANCY", "tenancy"), ("OCI_DIGITAL", "fingerprint")):
+        texto = os.environ.get(nome, "").strip()
+        if campo in campos and ("=" in texto or not texto):
+            os.environ[nome] = campos[campo]
+
+
 def main():
+    aceitar_quadro()
     faltando = [
         n
         for n in ("OCI_USUARIO", "OCI_TENANCY", "OCI_DIGITAL", "OCI_CHAVE", "OCI_SSH_PUB")
