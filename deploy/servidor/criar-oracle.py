@@ -6,7 +6,8 @@ chave de API dos segredos OCI_USUARIO, OCI_TENANCY, OCI_DIGITAL, OCI_CHAVE e a
 chave SSH pública de OCI_SSH_PUB. Não imprime nenhum desses valores.
 O quadro "Configuration file preview" inteiro pode ir num só desses segredos.
 
-Saída (GITHUB_OUTPUT): pronto=sim quando a máquina existe ou foi criada.
+Saída (GITHUB_OUTPUT): pronto=sim quando a máquina existe ou foi criada;
+continuar=sim quando o tempo acabou sem vaga (o workflow dispara a próxima rodada).
 """
 
 import os
@@ -165,6 +166,7 @@ def main():
                 return 0
         time.sleep(espera)
     print("Tempo desta rodada acabou sem vaga; a próxima rodada tenta de novo.")
+    saida("continuar", "sim")
     return 0
 
 
