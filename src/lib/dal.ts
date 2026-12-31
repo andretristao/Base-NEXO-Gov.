@@ -14,6 +14,14 @@ export type UsuarioAtual = {
   temFator2fa: boolean;
 };
 
+// Depois de trocar a senha (updateUser), a sessão guardada fica sem a lista de fatores e
+// parece não ter 2FA (o cadastro de um novo então falha, porque exige aal2). Nesse caso,
+// e só nele, confere os fatores no servidor de autenticação.
+async function temFatorNoServidor(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const { data } = await supabase.auth.getUser();
+  return (data.user?.factors ?? []).some((f) => f.status === "verified");
+}
+
 // Lê e valida a sessão (assinatura do JWT) uma vez por requisição.
 export const getUsuarioAtual = cache(async (): Promise<UsuarioAtual | null> => {
   if (!supabaseConfigurado()) return null;
@@ -33,7 +41,7 @@ export const getUsuarioAtual = cache(async (): Promise<UsuarioAtual | null> => {
     nome: perfil?.nome || String(claims.email ?? ""),
     superadmin: perfil?.superadmin ?? false,
     aal: nivel?.currentLevel === "aal2" ? "aal2" : "aal1",
-    temFator2fa: nivel?.nextLevel === "aal2",
+    temFator2fa: nivel?.nextLevel === "aal2" || (await temFatorNoServidor(supabase)),
   };
 });
 
