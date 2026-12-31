@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import { notFound } from "next/navigation";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { gerarPdfDocumento } from "@/lib/pdf/documento";
@@ -10,7 +11,7 @@ export async function GET(request: Request, { params }: RouteContext<"/[orgao]/p
   const { orgao, usuario, papel } = await exigirAcessoOrgao(slug);
   const supabase = await createClient();
   const permissoes = await carregarPermissoes(orgao.id, usuario.id, papel);
-  const gerado = await gerarPdfDocumento(supabase, orgao, id, permissoes.verDadosPessoais, new URL(request.url).origin);
+  const gerado = await gerarPdfDocumento(supabase, orgao, id, permissoes.verDadosPessoais, await origemAtual());
   if (!gerado) notFound();
   const { bytes, arquivo, doc } = gerado;
 

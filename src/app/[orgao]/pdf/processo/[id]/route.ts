@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import { notFound } from "next/navigation";
 import { exigirAcessoOrgao } from "@/lib/dal";
 import { GENEROS, gerarArvore, type Genero } from "@/lib/pdf/arvore";
@@ -17,7 +18,7 @@ export async function GET(request: Request, { params }: RouteContext<"/[orgao]/p
   let gerado;
   try {
     gerado = await gerarArvore(supabase, orgao, id, {
-      generos, comprimir, verCompleto: permissoes.verDadosPessoais, origem: url.origin, usuario: usuario.nome || usuario.email,
+      generos, comprimir, verCompleto: permissoes.verDadosPessoais, origem: await origemAtual(), usuario: usuario.nome || usuario.email,
     });
   } catch (e) {
     return new Response(e instanceof Error ? e.message : "Não foi possível gerar a árvore.", { status: 422, headers: { "Content-Type": "text/plain; charset=utf-8" } });

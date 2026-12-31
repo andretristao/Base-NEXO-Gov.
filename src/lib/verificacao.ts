@@ -1,12 +1,10 @@
 import { headers } from "next/headers";
 import QRCode from "qrcode";
+import { origemDosCabecalhos } from "@/lib/origem";
 
 // Origem (protocolo + host) da requisição atual, para montar links absolutos.
 export async function origemAtual() {
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const protocolo = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
-  return `${protocolo}://${host}`;
+  return origemDosCabecalhos(await headers());
 }
 
 // Endereço público de verificação de autenticidade pelo código do documento.

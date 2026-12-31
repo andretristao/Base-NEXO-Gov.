@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import { NextResponse } from "next/server";
 import { carregarUsuarioCentral } from "@/lib/central-dados";
 import { exigirOrgao } from "@/lib/dal";
@@ -9,7 +10,7 @@ export async function GET(req: Request, ctx: RouteContext<"/[orgao]/central/assi
   const { orgao: slug, id } = await ctx.params;
   const orgao = await exigirOrgao(slug);
   const { usuario } = await carregarUsuarioCentral(orgao.id);
-  if (!usuario) return NextResponse.redirect(new URL(`/${slug}/central/entrar?proximo=${encodeURIComponent(`/${slug}/central/assinaturas`)}`, req.url));
+  if (!usuario) return NextResponse.redirect(new URL(`/${slug}/central/entrar?proximo=${encodeURIComponent(`/${slug}/central/assinaturas`)}`, await origemAtual()));
   const supabase = await createClient();
   const { data: pedidos } = await supabase.rpc("central_minhas_assinaturas", { p_orgao: orgao.id });
   const pedido = ((pedidos ?? []) as { id: string; versao_id: string | null; protocolo: string }[]).find((p) => p.id === id);

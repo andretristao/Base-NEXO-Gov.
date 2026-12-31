@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import { NextResponse } from "next/server";
 import { formatarDia, formatarDocumentoPessoa, ROTULO_ABERTURA, type Comprovante } from "@/lib/central";
 import { getOrgaoPorSlug } from "@/lib/dal";
@@ -17,7 +18,7 @@ export async function GET(request: Request, { params }: RouteContext<"/[orgao]/c
   const c = data as Comprovante | null;
   if (!c) return new NextResponse("Comprovante não encontrado. Entre na Central de Atendimento.", { status: 404 });
 
-  const origem = new URL(request.url).origin;
+  const origem = await origemAtual();
   const consulta = `${origem}/${slug}/protocolo?codigo=${encodeURIComponent(c.codigo_verificador)}`;
   const linhas: [string, string][] = [
     ["Protocolo", c.protocolo],

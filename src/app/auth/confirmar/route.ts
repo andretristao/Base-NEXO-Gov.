@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { destinoSeguro } from "@/lib/redirecionamento";
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
     : tokenHash && tipo && TIPOS.includes(tipo)
       ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type: tipo })
       : { error: new Error("link incompleto") };
-  if (error) return NextResponse.redirect(new URL("/entrar?link=invalido", req.url));
+  if (error) return NextResponse.redirect(new URL("/entrar?link=invalido", await origemAtual()));
 
   let proximo = destinoSeguro(url.searchParams.get("proximo"), "");
   if (!proximo) {
@@ -35,5 +36,5 @@ export async function GET(req: NextRequest) {
   const destino = tipo === "invite" || tipo === "recovery" || url.searchParams.get("senha") === "1"
     ? `/conta/senha?proximo=${encodeURIComponent(proximo)}${tipo === "invite" ? "&novo=1" : ""}`
     : proximo;
-  return NextResponse.redirect(new URL(destino, req.url));
+  return NextResponse.redirect(new URL(destino, await origemAtual()));
 }
