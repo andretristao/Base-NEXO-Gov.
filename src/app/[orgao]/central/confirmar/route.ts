@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { destinoSeguro } from "@/lib/redirecionamento";
@@ -19,5 +20,5 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/[orgao]/central/
       ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type: tipo })
       : { error: new Error("link incompleto") };
   const destino = error ? `/${slug}/central/entrar?confirmacao=falhou` : proximo;
-  return NextResponse.redirect(new URL(destino, req.url));
+  return NextResponse.redirect(new URL(destino, await origemAtual()));
 }

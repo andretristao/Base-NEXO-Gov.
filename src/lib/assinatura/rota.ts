@@ -1,3 +1,4 @@
+import { origemAtual } from "@/lib/verificacao";
 import "server-only";
 import { assinarAvancada, concluirQualificada, prepararQualificada, type Ator } from "@/lib/assinatura/fluxo";
 import { cookies } from "next/headers";
@@ -20,7 +21,7 @@ const lista = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => t
 export async function tratarPedidoAssinatura(request: Request, autorizar: () => Promise<Ator | null>) {
   // só aceita chamadas da própria plataforma (o navegador sempre manda Origin num POST com fetch)
   const origem = request.headers.get("origin");
-  if (!origem || new URL(origem).host !== new URL(request.url).host) {
+  if (!origem || new URL(origem).host !== new URL(await origemAtual()).host) {
     return Response.json({ erro: "Origem não permitida." }, { status: 403 });
   }
   let corpo: Pedido;
